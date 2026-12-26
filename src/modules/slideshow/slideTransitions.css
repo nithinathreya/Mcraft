@@ -1,0 +1,40 @@
+@keyframes mcraftFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes mcraftPushIn {
+  from { opacity: 0.4; transform: translateX(6%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes mcraftZoomIn {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes mcraftWipeIn {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes mcraftSplitIn {
+  from { clip-path: inset(0 50% 0 50%); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes mcraftRevealIn {
+  from { opacity: 0.25; transform: translateY(4%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes mcraftFlashIn {
+  0% { opacity: 0; filter: brightness(2); }
+  100% { opacity: 1; filter: brightness(1); }
+}
+
+.mcraft-trans-fade { animation: mcraftFadeIn 380ms ease both; }
+.mcraft-trans-dissolve { animation: mcraftFadeIn 480ms ease both; }
+.mcraft-trans-slide,
+.mcraft-trans-push,
+.mcraft-trans-cover { animation: mcraftPushIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.mcraft-trans-zoom,
+.mcraft-trans-cube { animation: mcraftZoomIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.mcraft-trans-wipe { animation: mcraftWipeIn 440ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.mcraft-trans-split { animation: mcraftSplitIn 440ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.mcraft-trans-reveal { animation: mcraftRevealIn 400ms ease both; }
+.mcraft-trans-flash { animation: mcraftFlashIn 360ms ease both; }

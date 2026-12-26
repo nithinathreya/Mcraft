@@ -1,0 +1,100 @@
+[package]
+name = "mcraft"
+version = "0.1.0"
+description = "MCraft — Local-First Indian Teacher LMS & Classroom Suite"
+authors = ["MCraft Team"]
+edition = "2021"
+
+[lib]
+name = "mcraft_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
+
+# Async & Serialization
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+anyhow = "1"
+
+# SQLite (JSON1 + FTS5 + SQLCipher Encryption)
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "serde_json", "vtab", "functions", "modern_sqlite"] }
+r2d2 = "0.8"
+r2d2_sqlite = "0.25"
+
+# Security & Auth
+argon2 = "0.5"
+rand = "0.8"
+keyring = "3"
+sha2 = "0.10"
+hex = "0.4"
+ammonia = "4"
+
+# Grammar Engine (Offline English + Writing Analysis)
+harper-core = "0.20"
+Rust_Grammar = { git = "https://github.com/Eeman1113/rust_grammar.git", rev = "c2e9469019812fd1cd24d6495b04885ca3d3e071", default-features = false }
+
+# Networking, Feeds & Calendar Sync
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "gzip"], default-features = false }
+scraper = "0.21"
+feed-rs = "2"
+icalendar = "0.16"
+url = "2"
+oauth2 = "4"
+rust-translate = "0.1.1"
+
+# OCR & Image Preprocessing
+image = "0.25"
+imageproc = "0.25"
+lopdf = "0.34"
+regex = "1"
+strsim = "0.11"
+unicode-normalization = "0.1"
+
+# PDF Generation
+printpdf = "0.7"
+
+# StarDict Archive & Dictzip Decompression (MIT/Apache-2.0)
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+aes-gcm = "0.10"
+zip = { version = "3", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Compile crypto & SQLCipher dependencies with full optimization in dev mode
+# Eliminates 5-15s Argon2id startup stalls during `cargo tauri dev`
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.dev.package.rusqlite]
+opt-level = 3
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

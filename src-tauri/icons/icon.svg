@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Pure transparent background — standalone geometric "M" open-book craft mark -->
+  <!-- Soft recessed spine shadow accent -->
+  <path d="M512 430 L512 802 L476 802 L476 410 Z" fill="#0F3A2E" opacity="0.28"/>
+
+  <!-- Left outer book-cover / M pillar (Deep Chalkboard Green) -->
+  <path d="M128 242 C128 214 150 194 178 202 L512 316 L512 802 L182 692 C148 680 128 652 128 618 Z"
+        fill="#164E3E"/>
+
+  <!-- Right outer book-cover / M pillar (Slightly lighter Forest Slate for crisp 3D fold) -->
+  <path d="M896 242 C896 214 874 194 846 202 L512 316 L512 802 L842 692 C876 680 896 652 896 618 Z"
+        fill="#1B5E4A"/>
+
+  <!-- Inner left cream paper page fold -->
+  <path d="M188 266 L486 368 L486 734 L188 634 Z"
+        fill="#F4EFE4"/>
+
+  <!-- Inner right cream paper page fold -->
+  <path d="M836 266 L538 368 L538 734 L836 634 Z"
+        fill="#ECE5D6"/>
+
+  <!-- Bold central "M" chevron overlay (Deep Teal-Green craft ribbon forming crisp M) -->
+  <path d="M196 240 L292 240 L512 496 L732 240 L828 240 L828 730 C828 758 806 780 778 780 L726 780 C708 780 694 766 694 748 L694 454 L538 636 C524 652 500 652 486 636 L330 454 L330 748 C330 766 316 780 298 780 L246 780 C218 780 196 758 196 730 Z"
+        fill="#1B5E4A"/>
+
+  <!-- Subtle upper-right facet on M for tactile geometric depth -->
+  <path d="M512 496 L732 240 L828 240 L828 730 C828 758 806 780 778 780 L726 780 C708 780 694 766 694 748 L694 454 L538 636 C528 648 518 649 512 649 Z"
+        fill="#23715A"/>
+
+  <!-- Minimalist warm brass/gold bookmark diamond notch under the center V -->
+  <polygon points="512,676 558,766 512,842 466,766" fill="#C8A24A"/>
+  <polygon points="512,676 558,766 512,842" fill="#D6B25E"/>
+</svg>

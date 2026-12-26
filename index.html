@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MCraft — Local-First Indian Teacher LMS</title>
+    <style>
+      :root {
+        --sk-bg: #F8F9FB;
+        --sk-side: #F2F4F8;
+        --sk-card: #FFFFFF;
+        --sk-border: rgba(15, 23, 42, 0.08);
+        --sk-pulse: rgba(15, 23, 42, 0.06);
+        --sk-text: #0F172A;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --sk-bg: #0D1017;
+          --sk-side: #111520;
+          --sk-card: #151A26;
+          --sk-border: rgba(255, 255, 255, 0.08);
+          --sk-pulse: rgba(255, 255, 255, 0.06);
+          --sk-text: #F1F5F9;
+        }
+      }
+      html, body, #root { height: 100%; margin: 0; }
+      .mcraft-boot-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        width: 100vw;
+        background: var(--sk-bg);
+        color: var(--sk-text);
+        font-family: system-ui, -apple-system, sans-serif;
+        overflow: hidden;
+      }
+      .mcraft-boot-top {
+        height: 48px;
+        flex-shrink: 0;
+        border-bottom: 1px solid var(--sk-border);
+        background: var(--sk-side);
+        display: flex;
+        align-items: center;
+        padding: 0 16px 0 80px;
+        gap: 10px;
+      }
+      .mcraft-boot-logo {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        background: #4F46E5;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mcraft-boot-body { display: flex; flex: 1; min-height: 0; }
+      .mcraft-boot-rail {
+        width: 240px;
+        flex-shrink: 0;
+        border-right: 1px solid var(--sk-border);
+        background: var(--sk-side);
+        padding: 14px 12px;
+        box-sizing: border-box;
+      }
+      .mcraft-boot-main {
+        flex: 1;
+        padding: 24px;
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 20px;
+        align-content: start;
+      }
+      .mcraft-sk-bar {
+        height: 12px;
+        border-radius: 6px;
+        background: var(--sk-pulse);
+        margin-bottom: 12px;
+      }
+      .mcraft-sk-card {
+        border-radius: 14px;
+        border: 1px solid var(--sk-border);
+        background: var(--sk-card);
+        padding: 20px;
+        height: 132px;
+        box-sizing: border-box;
+      }
+    </style>
+  </head>
+  <body class="bg-[var(--bg-canvas)] text-[var(--text-primary)] antialiased selection:bg-[var(--bg-active)]">
+    <div id="root">
+      <div class="mcraft-boot-shell" aria-hidden="true">
+        <header class="mcraft-boot-top">
+          <div class="mcraft-boot-logo">M</div>
+          <span style="font-size: 14px; font-weight: 600;">MCraft</span>
+        </header>
+        <div class="mcraft-boot-body">
+          <aside class="mcraft-boot-rail">
+            <div class="mcraft-sk-bar" style="width: 72%; height: 28px;"></div>
+            <div class="mcraft-sk-bar" style="width: 85%;"></div>
+            <div class="mcraft-sk-bar" style="width: 68%;"></div>
+            <div class="mcraft-sk-bar" style="width: 78%;"></div>
+            <div class="mcraft-sk-bar" style="width: 64%; margin-top: 24px;"></div>
+            <div class="mcraft-sk-bar" style="width: 80%;"></div>
+          </aside>
+          <main class="mcraft-boot-main">
+            <div class="mcraft-sk-card" style="grid-column: span 6;">
+              <div class="mcraft-sk-bar" style="width: 40%;"></div>
+              <div class="mcraft-sk-bar" style="width: 65%; height: 20px;"></div>
+            </div>
+            <div class="mcraft-sk-card" style="grid-column: span 2;"></div>
+            <div class="mcraft-sk-card" style="grid-column: span 2;"></div>
+            <div class="mcraft-sk-card" style="grid-column: span 2;"></div>
+          </main>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

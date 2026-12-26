@@ -1,0 +1,29 @@
+/* MCraft Mind Map & Whiteboard Studio Theme Overrides */
+.mcraft-canvas-host .excalidraw {
+  --color-primary: #1B5E4B;
+  --color-primary-darker: #144A3B;
+  --color-primary-darkest: #0E352A;
+  --color-primary-light: #E8F2EE;
+  --color-surface-low: var(--bg-surface, #FFFFFF);
+  --color-surface-mid: var(--bg-canvas, #F7F5F0);
+  --color-surface-high: var(--bg-sidebar, #F0EDE6);
+  font-family: inherit;
+}
+
+.mcraft-canvas-host .excalidraw.theme--dark {
+  --color-primary: #34A885;
+  --color-primary-darker: #2D9A78;
+  --color-primary-darkest: #1B5E4B;
+  --color-primary-light: #162B24;
+  --color-surface-low: #1C211F;
+  --color-surface-mid: #171B19;
+  --color-surface-high: #232A27;
+}
+
+/* Strip any residual third-party footer links or cloud collaboration promos */
+.mcraft-canvas-host .excalidraw .HelpDialog,
+.mcraft-canvas-host .excalidraw a[href*="excalidraw.com"],
+.mcraft-canvas-host .excalidraw .collab-button,
+.mcraft-canvas-host .excalidraw .library-menu-browse-button {
+  display: none !important;
+}

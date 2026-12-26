@@ -1,0 +1,534 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Play,
+  RotateCcw,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Check,
+  SlidersHorizontal,
+} from "lucide-react";
+import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { MathText } from "@/components/pdf/MathText";
+import { tauriApi } from "@/lib/tauriApi";
+import type {
+  QuizAttemptResult,
+  QuizSession,
+  QuizSessionQuestion,
+  StudentPayload,
+  JsonDocument,
+} from "@/lib/types";
+
+interface InteractiveQuizRunnerProps {
+  testId: string;
+  examTitle: string;
+  cbtMode?: "standard" | "nta";
+  onOpenSettings: () => void;
+  onToast: (msg: string) => void;
+}
+
+const formatSeconds = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+};
+
+export const InteractiveQuizRunner: React.FC<InteractiveQuizRunnerProps> = ({
+  testId,
+  examTitle,
+  cbtMode = "standard",
+  onOpenSettings,
+  onToast,
+}) => {
+  const [session, setSession] = useState<QuizSession | null>(null);
+  const [answers, setAnswers] = useState<Record<string, number[]>>({});
+  const [markedForReview, setMarkedForReview] = useState<Record<string, boolean>>({});
+  const [visitedIds, setVisitedIds] = useState<Record<string, boolean>>({});
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [remaining, setRemaining] = useState<number>(0);
+  const [result, setResult] = useState<QuizAttemptResult | null>(null);
+  const [students, setStudents] = useState<JsonDocument<StudentPayload>[]>([]);
+  const [selectedStudentId, setSelectedStudentId] = useState<string>("");
+  const [studentMenuOpen, setStudentMenuOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    tauriApi
+      .listStudents()
+      .then(setStudents)
+      .catch(() => {});
+  }, []);
+
+  const submitAttempt = useCallback(
+    async (activeSession: QuizSession, currentAnswers: Record<string, number[]>) => {
+      try {
+        const submission = activeSession.questions.map((q) => ({
+          question_id: q.question_id,
+          selected_indices: currentAnswers[q.question_id] ?? [],
+        }));
+        const res = await tauriApi.gradeInteractiveQuizAttempt(
+          activeSession.test_id,
+          activeSession.seed,
+          submission,
+          selectedStudentId || undefined
+        );
+        setResult(res);
+        if (selectedStudentId) {
+          onToast(`Score (${res.percentage}%) saved to test_submissions.`);
+        }
+      } catch (err) {
+        onToast(`Grading failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [selectedStudentId, onToast]
+  );
+
+  // Countdown timer with auto-submit at 0:00
+  useEffect(() => {
+    if (!session || result || session.config.total_time_seconds <= 0) return;
+    if (remaining <= 0) {
+      submitAttempt(session, answers);
+      return;
+    }
+    const id = window.setTimeout(() => setRemaining((r) => r - 1), 1000);
+    return () => window.clearTimeout(id);
+  }, [session, result, remaining, answers, submitAttempt]);
+
+  const startSession = async () => {
+    setLoading(true);
+    try {
+      const s = await tauriApi.startInteractiveQuizSession(testId);
+      setSession(s);
+      setAnswers({});
+      setCurrentIdx(0);
+      setResult(null);
+      setRemaining(s.config.total_time_seconds);
+    } catch (err) {
+      onToast(`Could not start quiz: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const toggleOption = (q: QuizSessionQuestion, optIdx: number) => {
+    if (result) return;
+    const isMulti = q.question_type === "mcq_multi" || q.correct_option_indices.length >= 2;
+    setAnswers((prev) => {
+      const cur = prev[q.question_id] ?? [];
+      if (isMulti) {
+        const next = cur.includes(optIdx)
+          ? cur.filter((x) => x !== optIdx)
+          : [...cur, optIdx].sort((a, b) => a - b);
+        return { ...prev, [q.question_id]: next };
+      }
+      return { ...prev, [q.question_id]: [optIdx] };
+    });
+  };
+
+  const evaluateInstantFeedback = (q: QuizSessionQuestion, picked: number[]) => {
+    const pSet = new Set(picked);
+    const cSet = new Set(q.correct_option_indices);
+    if (pSet.size === 0 || cSet.size === 0) return null;
+    const isMulti = q.question_type === "mcq_multi" || cSet.size >= 2;
+    if (isMulti) {
+      const hasWrong = picked.some((i) => !cSet.has(i));
+      if (hasWrong) return { status: "wrong" as const, msg: "Incorrect pick detected (0% on wrong multi-choice)." };
+      if (pSet.size === cSet.size) return { status: "correct" as const, msg: `All ${cSet.size} correct options selected!` };
+      const earned = session?.config.allow_partial_credit
+        ? Math.round((q.marks * (pSet.size / cSet.size)) * 100) / 100
+        : 0;
+      return {
+        status: "partial" as const,
+        msg: `Partial credit: ${earned}/${q.marks} mark(s) (${pSet.size}/${cSet.size} right so far).`,
+      };
+    }
+    const ok = picked.length === 1 && cSet.has(picked[0]);
+    return ok
+      ? { status: "correct" as const, msg: `Correct! +${q.marks} mark(s).` }
+      : { status: "wrong" as const, msg: "Incorrect option selected." };
+  };
+
+  if (!session) {
+    return (
+      <SurfaceCard className="mx-auto max-w-2xl space-y-5 p-6 text-center">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold">Interactive Quiz Player</h2>
+          <p className="text-xs text-[var(--text-secondary)]">
+            {examTitle} • Offline with shuffling, partial credit, timer &amp; instant feedback
+          </p>
+        </div>
+
+        <div className="mx-auto flex max-w-md flex-col items-stretch gap-1.5 text-left text-xs">
+          <span className="text-[11px] font-medium text-[var(--text-muted)]">
+            Record score for student (optional)
+          </span>
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Select student to record score"
+              aria-haspopup="listbox"
+              aria-expanded={studentMenuOpen}
+              onClick={() => setStudentMenuOpen((o) => !o)}
+              className="flex h-9 w-full items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            >
+              <span className="truncate">
+                {selectedStudentId
+                  ? (() => {
+                      const s = students.find((x) => x.id === selectedStudentId);
+                      return s ? `${s.payload.full_name} (${s.payload.roll_no})` : "Select student";
+                    })()
+                  : "Practice / Classroom Projection (don't save)"}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${
+                  studentMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+            {studentMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-20" onClick={() => setStudentMenuOpen(false)} />
+                <div
+                  role="listbox"
+                  className="absolute start-0 z-30 mt-1.5 max-h-60 w-full overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selectedStudentId === ""}
+                    onClick={() => {
+                      setSelectedStudentId("");
+                      setStudentMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-[var(--radius-sm)] px-2.5 py-2 text-start text-xs transition ${
+                      selectedStudentId === ""
+                        ? "bg-[var(--bg-active)] font-medium text-[var(--accent-primary)]"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <span>Practice / Classroom Projection (don&rsquo;t save)</span>
+                    {selectedStudentId === "" && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+                  {students.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selectedStudentId === s.id}
+                      onClick={() => {
+                        setSelectedStudentId(s.id);
+                        setStudentMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-start text-xs transition ${
+                        selectedStudentId === s.id
+                          ? "bg-[var(--bg-active)] font-medium text-[var(--accent-primary)]"
+                          : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <span className="truncate">
+                        {s.payload.full_name} ({s.payload.roll_no})
+                      </span>
+                      {selectedStudentId === s.id && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-default)] px-4 py-2 text-xs font-medium hover:bg-[var(--bg-hover)]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" /> Quiz Settings
+          </button>
+          <button
+            type="button"
+            onClick={startSession}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-5 py-2 text-xs font-semibold text-[var(--text-on-accent)] disabled:opacity-50"
+          >
+            <Play className="h-3.5 w-3.5" /> {loading ? "Starting..." : "Start Interactive Quiz"}
+          </button>
+        </div>
+      </SurfaceCard>
+    );
+  }
+
+  if (result) {
+    return (
+      <div className="space-y-4">
+        <SurfaceCard className="flex flex-wrap items-center justify-between gap-4 p-6">
+          <div>
+            <div className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Quiz Result • Seed #{result.seed}
+            </div>
+            <div className="mt-1 flex items-baseline gap-3">
+              <span className="text-3xl font-bold tabular-nums">{result.percentage}%</span>
+              <span className="text-sm text-[var(--text-secondary)]">
+                ({result.earned_marks} / {result.max_marks} marks)
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  result.passed
+                    ? "bg-[var(--status-success-bg)] text-[var(--status-success)]"
+                    : "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                }`}
+              >
+                {result.passed ? "PASSED" : "NEEDS PRACTICE"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Correct: {result.correct_count} • Partial: {result.partial_count} • Wrong: {result.wrong_count} • Unanswered: {result.unanswered_count}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={startSession}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[var(--text-on-accent)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Retake (New Shuffle)
+            </button>
+          </div>
+        </SurfaceCard>
+
+        <div className="space-y-2.5">
+          {result.grades.map((g) => {
+            const q = session.questions.find((x) => x.question_id === g.question_id);
+            if (!q) return null;
+            return (
+              <SurfaceCard key={g.question_id} className="space-y-2 p-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    Q{g.display_number}. <MathText text={q.stem} />
+                  </span>
+                  <span
+                    className={`shrink-0 rounded px-2 py-0.5 font-semibold uppercase ${
+                      g.status === "correct"
+                        ? "bg-[var(--status-success-bg)] text-[var(--status-success)]"
+                        : g.status === "partial"
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                    }`}
+                  >
+                    {g.status} ({g.earned_marks}/{g.max_marks})
+                  </span>
+                </div>
+                {q.code_block && (
+                  <pre className="overflow-x-auto rounded bg-slate-900 p-2 font-mono text-[11px] text-slate-100">
+                    <code>{q.code_block}</code>
+                  </pre>
+                )}
+                <div className="text-[var(--text-secondary)]">
+                  Correct:{" "}
+                  <span className="font-medium text-[var(--status-success)]">
+                    {g.correct_indices
+                      .map((ci) => `(${String.fromCharCode(65 + ci)}) ${q.options[ci] ?? ""}`)
+                      .join(" • ") || "—"}
+                  </span>
+                </div>
+                {g.explanation && (
+                  <div className="italic text-[var(--text-muted)]">Explanation: {g.explanation}</div>
+                )}
+              </SurfaceCard>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  const activeQ = session.questions[currentIdx];
+  const picked = activeQ ? answers[activeQ.question_id] ?? [] : [];
+  const isMulti =
+    activeQ && (activeQ.question_type === "mcq_multi" || activeQ.correct_option_indices.length >= 2);
+  const instantFb =
+    activeQ && session.config.instant_feedback && picked.length > 0
+      ? evaluateInstantFeedback(activeQ, picked)
+      : null;
+
+  return (
+    <div className="space-y-4">
+      <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {session.questions.map((q, idx) => {
+            const answered = (answers[q.question_id] ?? []).length > 0;
+            const marked = Boolean(markedForReview[q.question_id]);
+            const visited = Boolean(visitedIds[q.question_id]) || idx === currentIdx;
+            const ntaClass =
+              marked && answered
+                ? "border-amber-600 bg-amber-600 text-white"
+                : marked
+                ? "border-amber-500 bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                : answered
+                ? "border-emerald-700 bg-emerald-700 text-white"
+                : visited
+                ? "border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                : "border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]";
+            const stdClass =
+              idx === currentIdx
+                ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                : answered
+                ? "border border-[var(--accent-primary)] bg-[var(--bg-canvas)] text-[var(--accent-primary)]"
+                : "border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]";
+            return (
+              <button
+                key={q.question_id}
+                type="button"
+                onClick={() => {
+                  setVisitedIds((prev) => ({ ...prev, [q.question_id]: true }));
+                  setCurrentIdx(idx);
+                }}
+                className={`h-8 min-w-[32px] rounded border px-2 font-semibold ${
+                  cbtMode === "nta" ? ntaClass : stdClass
+                } ${cbtMode === "nta" && idx === currentIdx ? "ring-2 ring-[var(--accent-primary)]" : ""}`}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
+          {cbtMode === "nta" && activeQ && (
+            <button
+              type="button"
+              onClick={() =>
+                setMarkedForReview((prev) => ({
+                  ...prev,
+                  [activeQ.question_id]: !prev[activeQ.question_id],
+                }))
+              }
+              className="ml-2 h-8 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+            >
+              {markedForReview[activeQ.question_id] ? "Unmark Review" : "Mark for Review"}
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-3">
+          {session.config.total_time_seconds > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-mono font-semibold ${
+                remaining <= 60
+                  ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                  : "bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" /> {formatSeconds(remaining)}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => submitAttempt(session, answers)}
+            className="rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-3.5 py-1.5 font-semibold text-[var(--text-on-accent)]"
+          >
+            Submit Quiz
+          </button>
+        </div>
+      </SurfaceCard>
+
+      {activeQ && (
+        <SurfaceCard className="space-y-4 p-6">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+            <span>
+              Question {activeQ.display_number} of {session.questions.length}
+            </span>
+            <span className="font-medium text-[var(--text-secondary)]">
+              {isMulti ? "Multi-Choice (Select all that apply)" : "Single-Choice"} • {activeQ.marks} mark(s)
+            </span>
+          </div>
+
+          <p className="whitespace-pre-wrap text-base font-medium leading-relaxed">
+            <MathText text={activeQ.stem} />
+          </p>
+
+          {activeQ.code_block && (
+            <pre className="overflow-x-auto rounded-[var(--radius-md)] bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100">
+              <code>{activeQ.code_block}</code>
+            </pre>
+          )}
+
+          <div className="grid gap-2">
+            {activeQ.options.map((opt, oi) => {
+              const isSelected = picked.includes(oi);
+              const isRight = activeQ.correct_option_indices.includes(oi);
+              const reveal = session.config.instant_feedback && isSelected;
+              return (
+                <button
+                  key={oi}
+                  type="button"
+                  onClick={() => toggleOption(activeQ, oi)}
+                  className={`flex items-start gap-3 rounded-[var(--radius-md)] border px-4 py-3 text-left text-sm transition ${
+                    reveal && isRight
+                      ? "border-emerald-500 bg-[var(--status-success-bg)] text-[var(--status-success)]"
+                      : reveal && !isRight
+                      ? "border-rose-500 bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                      : isSelected
+                      ? "border-[var(--accent-primary)] bg-[var(--bg-canvas)] font-medium"
+                      : "border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <span className="mt-0.5 font-mono text-xs font-semibold">
+                    {isMulti ? (isSelected ? "☑" : "☐") : String.fromCharCode(65 + oi) + ")"}
+                  </span>
+                  <span className="flex-1">
+                    <MathText text={opt} />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {instantFb && (
+            <div
+              className={`flex items-start gap-2 rounded-[var(--radius-md)] px-3.5 py-2.5 text-xs ${
+                instantFb.status === "correct"
+                  ? "bg-[var(--status-success-bg)] text-[var(--status-success)]"
+                  : instantFb.status === "partial"
+                  ? "bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200"
+                  : "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+              }`}
+            >
+              {instantFb.status === "correct" ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : instantFb.status === "partial" ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <span>
+                {instantFb.msg}
+                {activeQ.explanation ? ` ${activeQ.explanation}` : ""}
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4">
+            <button
+              type="button"
+              disabled={currentIdx === 0}
+              onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+              className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-default)] px-3.5 py-1.5 text-xs font-medium disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" /> Previous
+            </button>
+            <button
+              type="button"
+              disabled={currentIdx >= session.questions.length - 1}
+              onClick={() => setCurrentIdx((i) => Math.min(session.questions.length - 1, i + 1))}
+              className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-default)] px-3.5 py-1.5 text-xs font-medium disabled:opacity-40"
+            >
+              Next <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </SurfaceCard>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,183 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Surfaces — Warm Archival Paper */
+  --bg-canvas: #F7F5F0;
+  --bg-sidebar: #F0EDE6;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #FFFFFF;
+  --bg-glass: rgba(255, 255, 255, 0.94);
+  --bg-hover: rgba(28, 25, 23, 0.045);
+  --bg-active: rgba(27, 94, 75, 0.09);
+
+  /* Borders — Crisp Ink Hairlines */
+  --border-subtle: rgba(28, 25, 23, 0.08);
+  --border-default: rgba(28, 25, 23, 0.14);
+  --border-strong: rgba(28, 25, 23, 0.24);
+  --border-focus: #1B5E4B;
+
+  /* Typography — Warm Carbon Ink */
+  --text-primary: #1C1917;
+  --text-secondary: #57534E;
+  --text-muted: #78716C;
+  --text-on-accent: #FFFFFF;
+
+  /* Brand & Semantic Accents */
+  --accent-primary: #1B5E4B;       /* Deep Chalkboard Green */
+  --accent-primary-hover: #144A3B;
+  --accent-subtle: rgba(27, 94, 75, 0.09);
+  --accent-warm: #C25E28;          /* Terracotta Ochre — live/attention */
+  --status-success: #15803D;
+  --status-success-bg: rgba(21, 128, 61, 0.10);
+  --status-warning: #B45309;
+  --status-warning-bg: rgba(180, 83, 9, 0.11);
+  --status-danger: #BE123C;
+  --status-danger-bg: rgba(190, 18, 60, 0.10);
+  --status-info: #0369A1;
+  --status-info-bg: rgba(3, 105, 161, 0.10);
+
+  /* Quiet Elevation */
+  --shadow-xs: 0 1px 1px rgba(28, 25, 23, 0.04);
+  --shadow-sm: 0 1px 3px rgba(28, 25, 23, 0.06);
+  --shadow-md: 0 6px 18px rgba(28, 25, 23, 0.08);
+  --shadow-float: 0 16px 40px rgba(28, 25, 23, 0.14);
+
+  /* Restrained Radii */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 9999px;
+
+  /* Typography Families */
+  --font-sans: "Inter", "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Kannada",
+    "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Malayalam", "Noto Sans Bengali",
+    "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Sans Ol Chiki",
+    "Noto Sans Meetei Mayek", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-urdu: "Noto Nastaliq Urdu", "Noto Naskh Arabic", serif;
+  --font-devanagari: "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", sans-serif;
+  --font-kannada: "Noto Sans Kannada", "Kohinoor Kannada", "Tunga", sans-serif;
+  --font-tamil: "Noto Sans Tamil", "Tamil Sangam MN", "Latha", sans-serif;
+  --font-telugu: "Noto Sans Telugu", "Kohinoor Telugu", "Gautami", sans-serif;
+  --font-malayalam: "Noto Sans Malayalam", "Malayalam Sangam MN", "Kartika", sans-serif;
+  --font-bengali: "Noto Sans Bengali", "Kohinoor Bangla", "Vrinda", sans-serif;
+  --font-gujarati: "Noto Sans Gujarati", "Kohinoor Gujarati", "Shruti", sans-serif;
+  --font-gurmukhi: "Noto Sans Gurmukhi", "Gurmukhi MN", "Raavi", sans-serif;
+  --font-odia: "Noto Sans Oriya", "Oriya Sangam MN", "Kalinga", sans-serif;
+}
+
+.dark {
+  /* Surfaces — Matte Slate Chalkboard */
+  --bg-canvas: #121514;
+  --bg-sidebar: #171B19;
+  --bg-surface: #1C211F;
+  --bg-elevated: #232A27;
+  --bg-glass: rgba(28, 33, 31, 0.94);
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: rgba(45, 154, 120, 0.14);
+
+  /* Borders */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-focus: #34A885;
+
+  /* Typography */
+  --text-primary: #F2F0EC;
+  --text-secondary: #A8A29E;
+  --text-muted: #78716C;
+
+  /* Brand & Semantic Accents */
+  --accent-primary: #2D9A78;
+  --accent-primary-hover: #38B58E;
+  --accent-subtle: rgba(45, 154, 120, 0.14);
+  --accent-warm: #E07A47;
+  --status-success: #34D399;
+  --status-success-bg: rgba(52, 211, 153, 0.13);
+  --status-warning: #FBBF24;
+  --status-warning-bg: rgba(251, 191, 36, 0.13);
+  --status-danger: #FB7185;
+  --status-danger-bg: rgba(251, 113, 133, 0.13);
+  --status-info: #38BDF8;
+  --status-info-bg: rgba(56, 189, 248, 0.13);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.40);
+  --shadow-float: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+/* Indic & RTL Script Ergonomics */
+html[lang="hi"], html[lang="kn"], html[lang="ta"], html[lang="te"],
+html[lang="ml"], html[lang="mr"], html[lang="gu"], html[lang="bn"],
+html[lang="pa"], html[lang="or"], html[lang="as"], html[lang="sa"],
+html[lang="ne"], html[lang="kok"], html[lang="mai"], html[lang="brx"],
+html[lang="doi"], html[lang="mni"], html[lang="sat"] {
+  line-height: 1.65;
+}
+
+html[dir="rtl"] {
+  font-family: var(--font-urdu), var(--font-sans);
+  line-height: 1.95;
+}
+
+/* Quiet elevated panel (retired heavy glassmorphism blur) */
+.glass-panel {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Clean full-page archival printing across all views (Timetable, Tests, Mind Map, Calendar) */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    color: #111111 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  header,
+  aside,
+  .no-print {
+    display: none !important;
+  }
+
+  .h-screen,
+  .w-screen,
+  .min-h-screen,
+  .overflow-hidden,
+  .overflow-y-auto,
+  .overflow-auto,
+  main {
+    height: auto !important;
+    max-height: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+  }
+
+  button {
+    box-shadow: none !important;
+  }
+}
