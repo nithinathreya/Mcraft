@@ -16,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
+  ChevronUp,
   Trash2,
   Loader2,
 } from "lucide-react";
@@ -108,6 +109,20 @@ export const NcertHubView: React.FC = () => {
   // Margin notes state
   const [newNote, setNewNote] = useState("");
   const [newNotePage, setNewNotePage] = useState(1);
+  const [expandedHighlightIds, setExpandedHighlightIds] = useState<Set<string>>(() => new Set());
+
+  const toggleHighlightExpanded = useCallback((id: string) => {
+    setExpandedHighlightIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    setExpandedHighlightIds(new Set());
+  }, [activeBookId]);
 
   const hydrate = useCallback(async () => {
     const list = await tauriApi.listNcertBooks();
@@ -1481,45 +1496,132 @@ export const NcertHubView: React.FC = () => {
               </div>
 
               <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-                  Highlights ({activeBook.payload.highlights?.length ?? 0}) &amp; Markups ({activeBook.payload.markups?.length ?? 0})
-                </h4>
-                <div className="mt-2 space-y-1.5">
-                  {(activeBook.payload.highlights ?? []).map((hl) => (
-                    <div
-                      key={hl.id}
-                      onClick={() => {
-                        setCurrentPage(hl.page);
-                        setFocusedItemId(hl.id);
-                        setTimeout(() => setFocusedItemId(null), 2000);
-                      }}
-                      className={`flex cursor-pointer items-start justify-between gap-2 rounded border p-2 text-xs hover:bg-[var(--bg-hover)] ${
-                        focusedItemId === hl.id
-                          ? "border-[var(--accent-primary)] bg-[var(--bg-active)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <span
-                          className="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-900"
-                          style={{ backgroundColor: colorObj(hl.color).hex }}
-                        >
-                          Page {hl.page}
-                        </span>
-                        <p className="mt-1 truncate text-[var(--text-primary)]">{hl.text}</p>
+                {(() => {
+                  const bookHighlights = activeBook.payload.highlights ?? [];
+                  const expandableIds = bookHighlights
+                    .filter((h) => h.text.length > 60 || h.text.includes("\n"))
+                    .map((h) => h.id);
+                  const allExpanded =
+                    expandableIds.length > 0 &&
+                    expandableIds.every((id) => expandedHighlightIds.has(id));
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                          Highlights ({bookHighlights.length}) &amp; Markups ({activeBook.payload.markups?.length ?? 0})
+                        </h4>
+                        {expandableIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedHighlightIds(allExpanded ? new Set() : new Set(expandableIds))
+                            }
+                            className="shrink-0 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                          >
+                            {allExpanded ? "Collapse all" : "Expand all"}
+                          </button>
+                        )}
                       </div>
-                      <button
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          const updated = await tauriApi.deleteNcertHighlight(activeBook.id, hl.id);
-                          updateBookInList(updated);
-                        }}
-                        className="text-[var(--text-muted)] hover:text-[var(--status-danger)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                      <div className="mt-2 space-y-1.5">
+                        {bookHighlights.map((hl) => {
+                          const isExpandable = hl.text.length > 60 || hl.text.includes("\n");
+                          const isExpanded = expandedHighlightIds.has(hl.id);
+                          const accentHex = colorObj(hl.color).hex;
+                          return (
+                            <div
+                              key={hl.id}
+                              onClick={() => {
+                                setCurrentPage(hl.page);
+                                setFocusedItemId(hl.id);
+                                setTimeout(() => setFocusedItemId(null), 2000);
+                              }}
+                              className={`flex cursor-pointer items-start justify-between gap-2 rounded border p-2 text-xs transition hover:bg-[var(--bg-hover)] ${
+                                focusedItemId === hl.id
+                                  ? "border-[var(--accent-primary)] bg-[var(--bg-active)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className="inline-block rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-900"
+                                    style={{ backgroundColor: accentHex }}
+                                  >
+                                    Page {hl.page}
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    {isExpandable && (
+                                      <button
+                                        type="button"
+                                        aria-expanded={isExpanded}
+                                        aria-label={
+                                          isExpanded
+                                            ? "Collapse highlighted text"
+                                            : "Expand highlighted text"
+                                        }
+                                        title={isExpanded ? "Collapse text" : "Show full text"}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleHighlightExpanded(hl.id);
+                                        }}
+                                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+                                      >
+                                        {isExpanded ? (
+                                          <ChevronUp className="h-3.5 w-3.5" />
+                                        ) : (
+                                          <ChevronDown className="h-3.5 w-3.5" />
+                                        )}
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      aria-label="Delete highlight"
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
+                                        const updated = await tauriApi.deleteNcertHighlight(
+                                          activeBook.id,
+                                          hl.id
+                                        );
+                                        updateBookInList(updated);
+                                      }}
+                                      className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--status-danger)]"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                                <p
+                                  onClick={(e) => {
+                                    if (!isExpandable) return;
+                                    if (window.getSelection()?.toString()) return;
+                                    e.stopPropagation();
+                                    toggleHighlightExpanded(hl.id);
+                                  }}
+                                  className={`mt-1.5 text-[var(--text-primary)] leading-relaxed ${
+                                    isExpanded
+                                      ? "select-text whitespace-pre-wrap break-words rounded border-l-2 bg-[var(--bg-canvas)] px-2 py-1.5"
+                                      : "line-clamp-2 break-words"
+                                  }`}
+                                  style={isExpanded ? { borderLeftColor: accentHex } : undefined}
+                                >
+                                  {hl.text}
+                                </p>
+                                {isExpandable && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleHighlightExpanded(hl.id);
+                                    }}
+                                    className="mt-1 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                                  >
+                                    {isExpanded ? "Show less" : "Show more"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                   {(activeBook.payload.markups ?? []).map((mk) => (
                     <div
                       key={mk.id}
@@ -1549,7 +1651,10 @@ export const NcertHubView: React.FC = () => {
                       </button>
                     </div>
                   ))}
-                </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               <div>
