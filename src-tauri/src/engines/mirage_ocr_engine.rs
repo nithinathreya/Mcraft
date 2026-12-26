@@ -549,26 +549,6 @@ pub fn assemble_spatial_fraction_or_sup(
 /// Assigns column indices (0 = full-width, 1 = left, 2 = right), sorts into strict
 /// column-major reading order, and flags watermarks/running headers/footers as suppressed.
 pub fn sort_reading_order_and_suppress(blocks: &mut [MirageLayoutBlock]) -> (u8, usize) {
-    let mut left_col_count = 0usize;
-    let mut right_col_count = 0usize;
-    for b in blocks.iter() {
-        if b.block_type == "watermark" {
-            continue;
-        }
-        if b.bbox.width < 0.48 {
-            if b.bbox.x + b.bbox.width * 0.5 < 0.5 {
-                left_col_count += 1;
-            } else {
-                right_col_count += 1;
-            }
-        }
-    }
-    let column_count: u8 = if left_col_count >= 1 && right_col_count >= 1 {
-        2
-    } else {
-        1
-    };
-
     let mut suppressed_count = 0usize;
     for b in blocks.iter_mut() {
         let lower = b.raw_text.trim().to_ascii_lowercase();
@@ -580,7 +560,44 @@ pub fn sort_reading_order_and_suppress(blocks: &mut [MirageLayoutBlock]) -> (u8,
             b.suppressed = true;
             suppressed_count += 1;
         }
-        if column_count == 2 && b.bbox.width < 0.48 {
+    }
+
+    // Require true side-by-side non-overlapping left/right block pairs on the same row
+    // so a 1-column exam paper with a right-aligned header or mark never gets split into 2 columns!
+    let mut paired_rows = 0usize;
+    let active_indices: Vec<usize> = blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| !b.suppressed && b.bbox.width < 0.48)
+        .map(|(i, _)| i)
+        .collect();
+    for &i in &active_indices {
+        let bi = &blocks[i];
+        let bi_cx = bi.bbox.x + bi.bbox.width * 0.5;
+        if bi_cx >= 0.5 {
+            continue;
+        }
+        for &j in &active_indices {
+            if i == j {
+                continue;
+            }
+            let bj = &blocks[j];
+            let bj_cx = bj.bbox.x + bj.bbox.width * 0.5;
+            if bj_cx < 0.5 {
+                continue;
+            }
+            let same_row = (bi.bbox.y - bj.bbox.y).abs() <= 0.035;
+            let non_overlapping_x = bi.bbox.x + bi.bbox.width <= bj.bbox.x + 0.02;
+            if same_row && non_overlapping_x {
+                paired_rows += 1;
+                break;
+            }
+        }
+    }
+    let column_count: u8 = if paired_rows >= 2 { 2 } else { 1 };
+
+    for b in blocks.iter_mut() {
+        if column_count == 2 && !b.suppressed && b.bbox.width < 0.48 {
             b.column_index = if b.bbox.x + b.bbox.width * 0.5 < 0.5 {
                 1
             } else {
@@ -727,6 +744,7 @@ pub fn run_mirage_for_pdf_page(
         "image_path": png_path.to_string_lossy(),
         "lang_hint": lang_hint,
         "extract_layout": true,
+        "word_by_word": true,
     });
     let resp = ensure_daemon_response(&req)?;
     if !resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -796,6 +814,10 @@ pub fn run_mirage_for_pdf_page(
         .count();
     let figure_count = blocks.iter().filter(|b| b.block_type == "figure").count();
 
+    let word_by_word_used = resp
+        .get("word_by_word_used")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let doc = MiragePageDocument {
         schema_version: 1,
         pdf_hash,
@@ -803,7 +825,11 @@ pub fn run_mirage_for_pdf_page(
         page_width_px: width,
         page_height_px: height,
         column_count,
-        engine_chain: "mirage(22MB)+katex+indic_proofread".to_string(),
+        engine_chain: if word_by_word_used {
+            "mirage(22MB,word-by-word)+katex+indic_proofread".to_string()
+        } else {
+            "mirage(22MB)+katex+indic_proofread".to_string()
+        },
         elapsed_ms: started.elapsed().as_millis() as u64,
         math_block_count,
         figure_count,
