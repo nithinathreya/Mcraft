@@ -1,6 +1,7 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Lock, ShieldCheck, Loader2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { StartupSplash, type StartupPhase } from "@/components/layout/StartupSplash";
 import { DashboardView } from "@/modules/dashboard/DashboardView";
 import { useAppStore } from "@/store/appStore";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
@@ -75,6 +76,21 @@ export default function App() {
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [dashboardReady, setDashboardReady] = useState(false);
+  const [minSplashElapsed, setMinSplashElapsed] = useState(isPresenterWindow);
+  const [splashReadyToExit, setSplashReadyToExit] = useState(isPresenterWindow);
+  const [splashDismissed, setSplashDismissed] = useState(isPresenterWindow);
+  const [enterRevealed, setEnterRevealed] = useState(isPresenterWindow);
+
+  const handleDashboardReady = useCallback(() => {
+    setDashboardReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (isPresenterWindow) return;
+    const minTimer = window.setTimeout(() => setMinSplashElapsed(true), 650);
+    return () => window.clearTimeout(minTimer);
+  }, [isPresenterWindow]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -92,6 +108,51 @@ export default function App() {
       }
     })();
   }, [setVaultUnlocked]);
+
+  // If the vault needs manual unlock after checking, smoothly reveal the lock screen
+  useEffect(() => {
+    if (isPresenterWindow || splashDismissed) return;
+    if (!checkingVault && !vaultUnlocked && minSplashElapsed) {
+      setSplashDismissed(true);
+    }
+  }, [isPresenterWindow, splashDismissed, checkingVault, vaultUnlocked, minSplashElapsed]);
+
+  // Safety timeout so the startup splash can never hang on an unexpected dashboard error
+  useEffect(() => {
+    if (isPresenterWindow || splashDismissed || checkingVault || !vaultUnlocked) return;
+    const safety = window.setTimeout(() => setDashboardReady(true), 2500);
+    return () => window.clearTimeout(safety);
+  }, [isPresenterWindow, splashDismissed, checkingVault, vaultUnlocked]);
+
+  // Once vault is unlocked and dashboard is hydrated (and minimum display elapsed), animate bar to 100% and fade out
+  useEffect(() => {
+    if (isPresenterWindow || splashDismissed || checkingVault || !vaultUnlocked) return;
+    if (!minSplashElapsed) return;
+    if (!dashboardReady && activeModule === "dashboard") return;
+    setSplashReadyToExit(true);
+    const exitTimer = window.setTimeout(() => {
+      setSplashDismissed(true);
+      setEnterRevealed(true);
+    }, 180);
+    return () => window.clearTimeout(exitTimer);
+  }, [
+    isPresenterWindow,
+    splashDismissed,
+    checkingVault,
+    vaultUnlocked,
+    minSplashElapsed,
+    dashboardReady,
+    activeModule,
+  ]);
+
+  const splashPhase: StartupPhase = checkingVault
+    ? "vault"
+    : splashReadyToExit
+    ? "ready"
+    : vaultUnlocked
+    ? "workspace"
+    : "booting";
+  const splashVisible = !isPresenterWindow && !splashDismissed;
 
   const handleVaultSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,34 +209,32 @@ export default function App() {
     }
   };
 
-  if (checkingVault) {
-    return (
-      <AppShell>
-        <div className="space-y-6 animate-pulse">
-          <div className="flex items-center justify-between">
-            <div className="space-y-2">
-              <div className="h-7 w-40 rounded-md bg-[var(--bg-hover)]" />
-              <div className="h-4 w-72 rounded-md bg-[var(--bg-hover)]" />
+  const renderContent = () => {
+    if (isPresenterWindow) {
+      return (
+        <Suspense
+          fallback={
+            <div className="flex h-screen items-center justify-center bg-slate-950 text-xs text-slate-300">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Launching Presenter View…
             </div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--text-secondary)]">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
-              Unlocking Vault…
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="h-40 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:col-span-6" />
-            <div className="h-40 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:col-span-2" />
-            <div className="h-40 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:col-span-2" />
-            <div className="h-40 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:col-span-2" />
-          </div>
-        </div>
-      </AppShell>
-    );
-  }
+          }
+        >
+          <PresenterViewWindow
+            deckId={urlParams?.get("deck") ?? ""}
+            initialSlide={Number(urlParams?.get("slide") ?? "0") || 0}
+          />
+        </Suspense>
+      );
+    }
 
-  if (!vaultUnlocked) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-6">
+    if (checkingVault) {
+      return <div className="h-screen w-screen bg-[var(--bg-canvas)]" />;
+    }
+
+    if (!vaultUnlocked) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-6">
           <div className="glass-panel w-full max-w-md rounded-[var(--radius-xl)] p-7 shadow-[var(--shadow-float)]">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-active)] text-[var(--accent-primary)]">
               {vaultInitialized ? <Lock className="h-5 w-5" /> : <ShieldCheck className="h-5 w-5" />}
@@ -294,13 +353,31 @@ export default function App() {
             )}
           </div>
         </div>
+      );
+    }
+
+    return (
+      <AppShell>
+        <div className={enterRevealed && activeModule === "dashboard" ? "mcraft-dashboard-enter" : ""}>
+          <Suspense
+            fallback={
+              <div className="flex h-64 items-center justify-center text-xs text-[var(--text-secondary)]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent-primary)]" />
+                Loading module…
+              </div>
+            }
+          >
+            {renderModule()}
+          </Suspense>
+        </div>
+      </AppShell>
     );
-  }
+  };
 
   const renderModule = () => {
     switch (activeModule) {
       case "dashboard":
-        return <DashboardView />;
+        return <DashboardView onReady={handleDashboardReady} />;
       case "courses":
         return <CoursesView />;
       case "attendance":
@@ -334,40 +411,14 @@ export default function App() {
       case "settings":
         return <SettingsView />;
       default:
-        return <DashboardView />;
+        return <DashboardView onReady={handleDashboardReady} />;
     }
   };
 
-  if (isPresenterWindow) {
-    return (
-      <Suspense
-        fallback={
-          <div className="flex h-screen items-center justify-center bg-slate-950 text-xs text-slate-300">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Launching Presenter View…
-          </div>
-        }
-      >
-        <PresenterViewWindow
-          deckId={urlParams?.get("deck") ?? ""}
-          initialSlide={Number(urlParams?.get("slide") ?? "0") || 0}
-        />
-      </Suspense>
-    );
-  }
-
   return (
-    <AppShell>
-      <Suspense
-        fallback={
-          <div className="flex h-64 items-center justify-center text-xs text-[var(--text-secondary)]">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent-primary)]" />
-            Loading module…
-          </div>
-        }
-      >
-        {renderModule()}
-      </Suspense>
-    </AppShell>
+    <>
+      {renderContent()}
+      {!isPresenterWindow && <StartupSplash visible={splashVisible} phase={splashPhase} />}
+    </>
   );
 }

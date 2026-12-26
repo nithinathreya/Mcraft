@@ -6,115 +6,143 @@
     <title>MCraft — Local-First Indian Teacher LMS</title>
     <style>
       :root {
-        --sk-bg: #F8F9FB;
-        --sk-side: #F2F4F8;
-        --sk-card: #FFFFFF;
-        --sk-border: rgba(15, 23, 42, 0.08);
-        --sk-pulse: rgba(15, 23, 42, 0.06);
-        --sk-text: #0F172A;
+        --boot-bg: #F7F5F0;
+        --boot-bg-glow: rgba(27, 94, 75, 0.07);
+        --boot-text: #1C1917;
+        --boot-muted: #57534E;
+        --boot-subtle: #78716C;
+        --boot-track: rgba(28, 25, 23, 0.09);
+        --boot-accent: #1B5E4B;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --sk-bg: #0D1017;
-          --sk-side: #111520;
-          --sk-card: #151A26;
-          --sk-border: rgba(255, 255, 255, 0.08);
-          --sk-pulse: rgba(255, 255, 255, 0.06);
-          --sk-text: #F1F5F9;
+          --boot-bg: #121514;
+          --boot-bg-glow: rgba(45, 154, 120, 0.11);
+          --boot-text: #F2F0EC;
+          --boot-muted: #A8A29E;
+          --boot-subtle: #78716C;
+          --boot-track: rgba(255, 255, 255, 0.10);
+          --boot-accent: #2D9A78;
         }
       }
-      html, body, #root { height: 100%; margin: 0; }
-      .mcraft-boot-shell {
+      html.dark {
+        --boot-bg: #121514;
+        --boot-bg-glow: rgba(45, 154, 120, 0.11);
+        --boot-text: #F2F0EC;
+        --boot-muted: #A8A29E;
+        --boot-subtle: #78716C;
+        --boot-track: rgba(255, 255, 255, 0.10);
+        --boot-accent: #2D9A78;
+      }
+      html, body, #root {
+        height: 100%;
+        margin: 0;
+        background: var(--boot-bg);
+      }
+      .mcraft-boot-screen {
+        position: fixed;
+        inset: 0;
         display: flex;
         flex-direction: column;
-        height: 100vh;
-        width: 100vw;
-        background: var(--sk-bg);
-        color: var(--sk-text);
-        font-family: system-ui, -apple-system, sans-serif;
-        overflow: hidden;
-      }
-      .mcraft-boot-top {
-        height: 48px;
-        flex-shrink: 0;
-        border-bottom: 1px solid var(--sk-border);
-        background: var(--sk-side);
-        display: flex;
-        align-items: center;
-        padding: 0 16px 0 80px;
-        gap: 10px;
-      }
-      .mcraft-boot-logo {
-        width: 24px;
-        height: 24px;
-        border-radius: 6px;
-        background: #4F46E5;
-        color: #fff;
-        font-size: 12px;
-        font-weight: 700;
-        display: flex;
         align-items: center;
         justify-content: center;
+        background:
+          radial-gradient(640px 420px at 50% 42%, var(--boot-bg-glow), transparent 72%),
+          var(--boot-bg);
+        color: var(--boot-text);
+        font-family: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        user-select: none;
+        overflow: hidden;
       }
-      .mcraft-boot-body { display: flex; flex: 1; min-height: 0; }
-      .mcraft-boot-rail {
-        width: 240px;
-        flex-shrink: 0;
-        border-right: 1px solid var(--sk-border);
-        background: var(--sk-side);
-        padding: 14px 12px;
-        box-sizing: border-box;
+      .mcraft-boot-mark {
+        width: 76px;
+        height: 76px;
+        animation: mcraft-boot-breathe 2.4s ease-in-out infinite;
       }
-      .mcraft-boot-main {
-        flex: 1;
-        padding: 24px;
-        display: grid;
-        grid-template-columns: repeat(12, minmax(0, 1fr));
-        gap: 20px;
-        align-content: start;
+      .mcraft-boot-title {
+        margin: 18px 0 0;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.2;
       }
-      .mcraft-sk-bar {
-        height: 12px;
-        border-radius: 6px;
-        background: var(--sk-pulse);
-        margin-bottom: 12px;
+      .mcraft-boot-subtitle {
+        margin: 5px 0 0;
+        font-size: 12.5px;
+        color: var(--boot-muted);
+        letter-spacing: 0.01em;
       }
-      .mcraft-sk-card {
-        border-radius: 14px;
-        border: 1px solid var(--sk-border);
-        background: var(--sk-card);
-        padding: 20px;
-        height: 132px;
-        box-sizing: border-box;
+      .mcraft-boot-track {
+        position: relative;
+        width: 196px;
+        height: 3px;
+        margin-top: 26px;
+        border-radius: 9999px;
+        background: var(--boot-track);
+        overflow: hidden;
+      }
+      .mcraft-boot-fill {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 38%;
+        border-radius: 9999px;
+        background: var(--boot-accent);
+        animation: mcraft-boot-sweep 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+      }
+      .mcraft-boot-status {
+        margin: 12px 0 0;
+        font-size: 11.5px;
+        color: var(--boot-subtle);
+      }
+      .mcraft-boot-footer {
+        position: absolute;
+        bottom: 24px;
+        font-size: 11px;
+        letter-spacing: 0.03em;
+        color: var(--boot-subtle);
+        opacity: 0.8;
+      }
+      @keyframes mcraft-boot-breathe {
+        0%, 100% { transform: scale(1); opacity: 0.96; }
+        50% { transform: scale(1.03); opacity: 1; }
+      }
+      @keyframes mcraft-boot-sweep {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(280%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mcraft-boot-mark,
+        .mcraft-boot-fill {
+          animation: none;
+        }
+        .mcraft-boot-fill {
+          width: 45%;
+          transform: none;
+        }
       }
     </style>
   </head>
   <body class="bg-[var(--bg-canvas)] text-[var(--text-primary)] antialiased selection:bg-[var(--bg-active)]">
     <div id="root">
-      <div class="mcraft-boot-shell" aria-hidden="true">
-        <header class="mcraft-boot-top">
-          <div class="mcraft-boot-logo">M</div>
-          <span style="font-size: 14px; font-weight: 600;">MCraft</span>
-        </header>
-        <div class="mcraft-boot-body">
-          <aside class="mcraft-boot-rail">
-            <div class="mcraft-sk-bar" style="width: 72%; height: 28px;"></div>
-            <div class="mcraft-sk-bar" style="width: 85%;"></div>
-            <div class="mcraft-sk-bar" style="width: 68%;"></div>
-            <div class="mcraft-sk-bar" style="width: 78%;"></div>
-            <div class="mcraft-sk-bar" style="width: 64%; margin-top: 24px;"></div>
-            <div class="mcraft-sk-bar" style="width: 80%;"></div>
-          </aside>
-          <main class="mcraft-boot-main">
-            <div class="mcraft-sk-card" style="grid-column: span 6;">
-              <div class="mcraft-sk-bar" style="width: 40%;"></div>
-              <div class="mcraft-sk-bar" style="width: 65%; height: 20px;"></div>
-            </div>
-            <div class="mcraft-sk-card" style="grid-column: span 2;"></div>
-            <div class="mcraft-sk-card" style="grid-column: span 2;"></div>
-            <div class="mcraft-sk-card" style="grid-column: span 2;"></div>
-          </main>
+      <div class="mcraft-boot-screen" role="status" aria-live="polite" aria-label="Starting MCraft">
+        <svg class="mcraft-boot-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">
+          <path d="M512 430 L512 802 L476 802 L476 410 Z" fill="#0F3A2E" opacity="0.28"/>
+          <path d="M128 242 C128 214 150 194 178 202 L512 316 L512 802 L182 692 C148 680 128 652 128 618 Z" fill="#164E3E"/>
+          <path d="M896 242 C896 214 874 194 846 202 L512 316 L512 802 L842 692 C876 680 896 652 896 618 Z" fill="#1B5E4A"/>
+          <path d="M188 266 L486 368 L486 734 L188 634 Z" fill="#F4EFE4"/>
+          <path d="M836 266 L538 368 L538 734 L836 634 Z" fill="#ECE5D6"/>
+          <path d="M196 240 L292 240 L512 496 L732 240 L828 240 L828 730 C828 758 806 780 778 780 L726 780 C708 780 694 766 694 748 L694 454 L538 636 C524 652 500 652 486 636 L330 454 L330 748 C330 766 316 780 298 780 L246 780 C218 780 196 758 196 730 Z" fill="#1B5E4A"/>
+          <path d="M512 496 L732 240 L828 240 L828 730 C828 758 806 780 778 780 L726 780 C708 780 694 766 694 748 L694 454 L538 636 C528 648 518 649 512 649 Z" fill="#23715A"/>
+          <polygon points="512,676 558,766 512,842 466,766" fill="#C8A24A"/>
+          <polygon points="512,676 558,766 512,842" fill="#D6B25E"/>
+        </svg>
+        <h1 class="mcraft-boot-title">MCraft</h1>
+        <p class="mcraft-boot-subtitle">Local-First Teacher Workspace</p>
+        <div class="mcraft-boot-track" aria-hidden="true">
+          <div class="mcraft-boot-fill"></div>
         </div>
+        <p class="mcraft-boot-status">Starting workspace…</p>
+        <span class="mcraft-boot-footer">SQLCipher AES-256 • 100% Local</span>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

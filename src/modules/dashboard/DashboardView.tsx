@@ -37,7 +37,11 @@ function formatShortDate(iso: string): string {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export const DashboardView: React.FC = () => {
+interface DashboardViewProps {
+  onReady?: () => void;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
   const { t } = useTranslation();
   const { setActiveModule, activeClassId, setActiveClassId, setLanguage, toggleTheme } =
     useAppStore();
@@ -47,6 +51,9 @@ export const DashboardView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const appliedPrefsRef = useRef(false);
+  const notifiedReadyRef = useRef(false);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   const hydrate = useCallback(
     async (forceRefresh = false) => {
@@ -76,6 +83,10 @@ export const DashboardView: React.FC = () => {
         );
       } finally {
         setLoading(false);
+        if (!notifiedReadyRef.current) {
+          notifiedReadyRef.current = true;
+          onReadyRef.current?.();
+        }
       }
     },
     [activeClassId, setActiveClassId, setLanguage, toggleTheme]
