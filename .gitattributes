@@ -1,0 +1,4 @@
+# Include our first-party OCR & transliteration bridge scripts in GitHub Linguist language stats
+vendor/mirage-ocr/*.py linguist-vendored=false
+vendor/indic-photo-ocr/*.py linguist-vendored=false
+vendor/*.mjs linguist-vendored=false

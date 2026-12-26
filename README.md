@@ -8,7 +8,16 @@
 </p>
 
 <p align="center">
-  Built with <strong>Rust</strong> • <strong>Tauri v2</strong> • <strong>React 18</strong> • <strong>TypeScript</strong> • <strong>SQLCipher (AES-256)</strong> • <strong>KaTeX</strong> • <strong>Mirage Vision OCR</strong>
+  <img src="https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/React_18-20232A?style=flat-square&logo=react&logoColor=61DAFB" alt="React 18" />
+  <img src="https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/SQL_(SQLCipher)-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQL SQLCipher" />
+  <img src="https://img.shields.io/badge/CSS-1572B6?style=flat-square&logo=css3&logoColor=white" alt="CSS" />
+  <img src="https://img.shields.io/badge/HTML-E34F26?style=flat-square&logo=html5&logoColor=white" alt="HTML" />
+  <img src="https://img.shields.io/badge/Shell-4EAA25?style=flat-square&logo=gnu-bash&logoColor=white" alt="Shell" />
+  <img src="https://img.shields.io/badge/Tauri_v2-24C8D8?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
+  <img src="https://img.shields.io/badge/License-MIT-1B5E4A?style=flat-square" alt="MIT License" />
 </p>
 
 ---
