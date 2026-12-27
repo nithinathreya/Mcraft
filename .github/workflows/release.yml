@@ -1,0 +1,126 @@
+name: Release MCraft (Windows, macOS, Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin --bundles dmg --config src-tauri/tauri.ci.conf.json"
+            target: aarch64-apple-darwin
+          - platform: windows-latest
+            args: "--bundles msi,nsis --config src-tauri/tauri.ci.conf.json"
+            target: x86_64-pc-windows-msvc
+          - platform: ubuntu-22.04
+            args: "--bundles appimage,deb --config src-tauri/tauri.ci.conf.json"
+            target: x86_64-unknown-linux-gnu
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            wget \
+            file \
+            pkg-config \
+            libssl-dev \
+            libsecret-1-dev \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            libgtk-3-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            patchelf
+
+      - name: Configure OpenSSL for SQLCipher (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "C:\Program Files\OpenSSL-Win64",
+            "C:\Program Files\OpenSSL",
+            "C:\OpenSSL-Win64"
+          )
+          $found = $candidates | Where-Object { Test-Path "$_\include\openssl\ssl.h" } | Select-Object -First 1
+          if (-not $found) {
+            choco install openssl --no-progress -y
+            $found = $candidates | Where-Object { Test-Path "$_\include\openssl\ssl.h" } | Select-Object -First 1
+          }
+          if (-not $found) {
+            throw "OpenSSL installation not found on Windows runner."
+          }
+          Write-Host "Using OpenSSL at $found"
+          echo "OPENSSL_DIR=$found" >> $env:GITHUB_ENV
+          if (Test-Path "$found\lib\VC\x64\MD") {
+            echo "OPENSSL_LIB_DIR=$found\lib\VC\x64\MD" >> $env:GITHUB_ENV
+          } elseif (Test-Path "$found\lib") {
+            echo "OPENSSL_LIB_DIR=$found\lib" >> $env:GITHUB_ENV
+          }
+          echo "OPENSSL_INCLUDE_DIR=$found\include" >> $env:GITHUB_ENV
+          echo "OPENSSL_STATIC=1" >> $env:GITHUB_ENV
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          prefix-key: "mcraft-release-${{ matrix.platform }}"
+
+      - name: Build and publish Tauri release assets
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        with:
+          tagName: v__VERSION__
+          releaseName: "MCraft v__VERSION__"
+          releaseBody: |
+            ## MCraft v__VERSION__
+
+            Cross-platform installers for **MCraft** — Local-First Indian Teacher LMS & Classroom Suite.
+
+            ### Downloads
+            - **macOS (Apple Silicon)**: `.dmg`
+            - **Windows (x64)**: `.msi` / `-setup.exe`
+            - **Linux (x64)**: `.AppImage` / `.deb`
+
+            ### Notes
+            - Built without the optional external `deckcraft-cli` / `wordcraft-cli` PPTX/DOCX sidecars (native Rust Slide Studio IR, Prepare Notes, School LAN, Mobile UI, and Cloudflare Quick Tunnel work out of the box).
+            - macOS builds are unsigned (`ad-hoc`); right-click → **Open** on first launch if Gatekeeper prompts.
+            - Windows builds are unsigned; click **More info → Run anyway** if SmartScreen prompts.
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
