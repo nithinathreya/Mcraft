@@ -1,5 +1,6 @@
 pub mod attendance_cmd;
 pub mod cloudflare_cmd;
+pub mod companion_cmd;
 pub mod crud_cmd;
 pub mod eoms_cmd;
 pub mod exam_prep_cmd;

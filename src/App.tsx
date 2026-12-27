@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
-import { Lock, Loader2, Wifi } from "lucide-react";
+import { Fingerprint, KeyRound, Lock, Loader2, Wifi } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { StartupSplash, type StartupPhase } from "@/components/layout/StartupSplash";
 import { DashboardView } from "@/modules/dashboard/DashboardView";
@@ -106,6 +106,9 @@ export default function App() {
   const [checkingVault, setCheckingVault] = useState(isTauriRuntime());
   const [browserLanReady, setBrowserLanReady] = useState(isTauriRuntime());
   const [vaultInitialized, setVaultInitialized] = useState(true);
+  const [vaultUseKeychain, setVaultUseKeychain] = useState(false);
+  const [vaultTouchIdAvailable, setVaultTouchIdAvailable] = useState(false);
+  const [authMethodPending, setAuthMethodPending] = useState<"biometric" | "passphrase" | null>(null);
   const [availableProfiles, setAvailableProfiles] = useState<UserProfilePublic[]>([]);
   const [passInput, setPassInput] = useState("");
   const [vaultError, setVaultError] = useState<string | null>(null);
@@ -198,6 +201,8 @@ export default function App() {
       try {
         const status = await tauriApi.autoUnlockVault();
         setVaultInitialized(status.initialized);
+        setVaultUseKeychain(Boolean(status.use_keychain));
+        setVaultTouchIdAvailable(Boolean(status.touch_id_available));
         if (status.unlocked) {
           setVaultUnlocked(true);
           const auth = await tauriApi.getBootstrapAuthState();
@@ -210,6 +215,24 @@ export default function App() {
       }
     })();
   }, [applyBootstrapAuth, setVaultUnlocked, setTransportMode, setOrganizationProfile, setActiveSession, setSetupCompleted]);
+
+  // Sync OS Keychain unlock flag whenever the Vault Locked screen is visible (does not trigger a Keychain prompt)
+  useEffect(() => {
+    if (!isTauriRuntime() || !vaultInitialized || vaultUnlocked || lanClient?.connected) return;
+    let cancelled = false;
+    tauriApi
+      .getVaultStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setVaultUseKeychain(Boolean(status.use_keychain));
+          setVaultTouchIdAvailable(Boolean(status.touch_id_available));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [vaultInitialized, vaultUnlocked, lanClient?.connected]);
 
   // Refresh available profiles when user signs out to Profile Sign-In screen (local mode only)
   useEffect(() => {
@@ -290,14 +313,17 @@ export default function App() {
     : "booting";
   const splashVisible = !isPresenterWindow && !splashDismissed;
 
-  const handleVaultSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const performVaultUnlock = async (passphrase?: string) => {
     setVaultError(null);
     setSubmitting(true);
+    const normalized = passphrase && passphrase.trim().length > 0 ? passphrase : undefined;
+    setAuthMethodPending(normalized ? "passphrase" : "biometric");
     try {
-      const res = await tauriApi.unlockVault(passInput || undefined);
+      const res = await tauriApi.unlockVault(normalized);
       if (res.unlocked) {
         setVaultUnlocked(true);
+        setVaultUseKeychain(Boolean(res.use_keychain));
+        setVaultTouchIdAvailable(Boolean(res.touch_id_available));
         setPassInput("");
         await refreshBootstrapAuth();
       }
@@ -309,8 +335,24 @@ export default function App() {
       setVaultError(msg || "Failed to unlock vault");
     } finally {
       setSubmitting(false);
+      setAuthMethodPending(null);
     }
   };
+
+  const handleVaultSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performVaultUnlock(passInput);
+  };
+
+  const isMacClient = typeof navigator !== "undefined" && /Macintosh/i.test(navigator.userAgent);
+  const keyringButtonLabel =
+    isMacClient && vaultTouchIdAvailable
+      ? "Unlock with Touch ID"
+      : isMacClient
+      ? "Unlock with Saved Key"
+      : typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
+      ? "Unlock with Windows Credential Manager"
+      : "Unlock with OS Keyring";
 
   const renderContent = () => {
     if (isPresenterWindow) {
@@ -431,21 +473,59 @@ export default function App() {
               </div>
             )}
 
-            <form onSubmit={handleVaultSubmit} className="mt-5 space-y-3">
+            {vaultUseKeychain && (
+              <div className="mt-5 space-y-3">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => performVaultUnlock(undefined)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent-primary)] py-2.5 text-sm font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
+                >
+                  {vaultTouchIdAvailable ? (
+                    <Fingerprint className="h-4 w-4" />
+                  ) : (
+                    <KeyRound className="h-4 w-4" />
+                  )}
+                  {submitting && authMethodPending === "biometric"
+                    ? vaultTouchIdAvailable
+                      ? "Waiting for Touch ID…"
+                      : "Fetching OS Key…"
+                    : keyringButtonLabel}
+                </button>
+                <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                  <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+                  <span>or enter master passphrase</span>
+                  <div className="h-px flex-1 bg-[var(--border-subtle)]" />
+                </div>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleVaultSubmit}
+              className={vaultUseKeychain ? "mt-3 space-y-3" : "mt-5 space-y-3"}
+            >
               <input
                 type="password"
                 value={passInput}
                 onChange={(e) => setPassInput(e.target.value)}
-                placeholder="Enter Master Passphrase"
+                placeholder={
+                  vaultUseKeychain
+                    ? "Master Passphrase (or leave blank for OS Keychain)"
+                    : "Enter Master Passphrase"
+                }
                 className="w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm focus:border-[var(--border-focus)] focus:outline-none"
               />
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-[var(--radius-md)] bg-[var(--accent-primary)] py-2 text-sm font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
+                className={`w-full rounded-[var(--radius-md)] py-2 text-sm font-medium disabled:opacity-60 ${
+                  vaultUseKeychain
+                    ? "border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    : "bg-[var(--accent-primary)] text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)]"
+                }`}
               >
-                {submitting ? "Opening Vault…" : "Unlock Vault"}
+                {submitting ? "Opening Vault…" : "Unlock with Passphrase"}
               </button>
             </form>
 

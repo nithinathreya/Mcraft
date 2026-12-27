@@ -20,6 +20,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { CompanionEnginesCard } from "@/components/common/CompanionEnginesCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { useAppStore } from "@/store/appStore";
 import { SUPPORTED_LANGUAGES } from "@/i18n/languages";
@@ -948,6 +949,12 @@ export const SettingsView: React.FC = () => {
             )}
           </div>
         </SurfaceCard>
+
+        <div className="lg:col-span-2">
+          <SurfaceCard className="p-4">
+            <CompanionEnginesCard />
+          </SurfaceCard>
+        </div>
 
         <div className="lg:col-span-2">
           <SchoolLanHostPanel />

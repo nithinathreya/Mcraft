@@ -61,6 +61,7 @@ pub const BLOCKED_LAN_COMMANDS: &[&str] = &[
     "update_organization_profile",
     "set_app_setting",
     "install_mirage_vision_model",
+    "install_companion_engine",
     "clear_mirage_ocr_cache",
     "school_lan_start",
     "school_lan_stop",

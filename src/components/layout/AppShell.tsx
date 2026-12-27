@@ -510,7 +510,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       <div className="relative flex min-h-0 flex-1">
         {/* Desktop (>= lg) & Tablet Icon Rail (md) */}
         <aside
-          className={`hidden shrink-0 flex-col justify-between border-e border-[var(--border-subtle)] bg-[var(--bg-sidebar)] transition-all duration-200 md:flex ${
+          className={`hidden shrink-0 flex-col justify-between border-e border-[var(--border-subtle)] bg-[var(--bg-sidebar)] transition-[width] duration-200 md:flex ${
             isTablet || sidebarCollapsed ? "w-14 p-2" : "w-56 p-2.5"
           }`}
         >
@@ -656,7 +656,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-4 sm:pb-20 md:p-5 md:pb-5 lg:p-6">
+        <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-20 [scrollbar-gutter:stable] sm:p-4 sm:pb-20 md:p-5 md:pb-5 lg:p-6">
           <div className="mx-auto max-w-[1440px]">{children}</div>
         </main>
       </div>

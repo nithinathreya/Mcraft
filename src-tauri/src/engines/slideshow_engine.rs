@@ -142,6 +142,11 @@ pub fn resolve_deckcraft_cli() -> Option<PathBuf> {
         }
     }
 
+    // 1b. User-writable companion bin dir (1-click Setup / Settings download)
+    if let Some(p) = crate::engines::companion_installer::find_in_companion_bin_dir("deckcraft-cli") {
+        return Some(p);
+    }
+
     // 2. Dev workspace candidates
     let mut candidates = Vec::new();
     for base in [

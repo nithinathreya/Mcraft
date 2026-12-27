@@ -30,14 +30,27 @@ export const SyllabusMatrixTab: React.FC<SyllabusMatrixTabProps> = ({
   onPracticeChapter,
 }) => {
   const [chapters, setChapters] = useState<JsonDocument<SyllabusChapterPayload>[]>([]);
+  const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState<Record<string, boolean>>({});
   const grade = gradeOrExam === "10" ? "10" : "12";
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
     tauriApi
       .getSyllabusChapters(boardCode, grade, subjectCode)
-      .then(setChapters)
-      .catch(() => setChapters([]));
+      .then((list) => {
+        if (!cancelled) setChapters(list);
+      })
+      .catch(() => {
+        if (!cancelled) setChapters([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [boardCode, grade, subjectCode]);
 
   const activeWeightage = chapters
@@ -64,7 +77,17 @@ export const SyllabusMatrixTab: React.FC<SyllabusMatrixTabProps> = ({
       </SurfaceCard>
 
       <div className="grid grid-cols-1 gap-2.5">
-        {chapters.map((doc) => {
+        {loading
+          ? Array.from({ length: 5 }, (_, i) => (
+              <div
+                key={i}
+                className="h-[74px] rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
+              >
+                <div className="h-3 w-36 rounded bg-[var(--bg-hover)]" />
+                <div className="mt-2 h-4 w-2/3 rounded bg-[var(--bg-hover)]" />
+              </div>
+            ))
+          : chapters.map((doc) => {
           const ch = doc.payload;
           const isDeleted = ch.syllabus_status === "rationalized_deleted";
           const isDone = Boolean(completed[doc.id]);

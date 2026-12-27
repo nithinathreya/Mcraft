@@ -189,7 +189,7 @@ export const InteractiveOverlay: React.FC<InteractiveOverlayProps> = ({
               height: `${r.h}%`,
               backgroundColor: h.color || "#fde047",
             }}
-            className={`absolute rounded-[2px] opacity-35 mix-blend-multiply transition-all ${
+            className={`absolute rounded-[2px] opacity-35 mix-blend-multiply transition-opacity ${
               tool === "eraser" ? "pointer-events-auto cursor-pointer hover:opacity-60" : ""
             } ${focusedItemId === h.id ? "ring-2 ring-[var(--accent-primary)] ring-offset-1 opacity-55" : ""}`}
             title={h.text}

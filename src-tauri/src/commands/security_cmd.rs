@@ -1,8 +1,10 @@
 use crate::error::AppError;
 use crate::security::audit::{list_audit_events, record_audit_event, AuditEntry};
 use crate::security::crypto::{
-    derive_sqlcipher_key_hex, generate_salt_hex, load_vault_dek, sha256_hex, store_vault_dek,
+    delete_vault_dek, derive_sqlcipher_key_hex, generate_salt_hex, load_vault_dek, sha256_hex,
+    store_vault_dek,
 };
+use crate::security::macos_touchid::{authenticate_for_vault_unlock, is_touchid_available};
 use crate::security::rbac::{require_permission, Permission};
 use crate::state::AppState;
 use crate::storage::db::{checkpoint_and_close, hot_backup, init_pool, DbPool};
@@ -40,10 +42,21 @@ pub struct VaultStatus {
     pub initialized: bool,
     pub unlocked: bool,
     pub vault_root: String,
+    pub use_keychain: bool,
+    pub touch_id_available: bool,
 }
 
 fn meta_path(vault_root: &Path) -> PathBuf {
     vault_root.join("vault_meta.json")
+}
+
+fn read_use_keychain_flag(vault_root: &Path) -> bool {
+    let mpath = meta_path(vault_root);
+    std::fs::read_to_string(mpath)
+        .ok()
+        .and_then(|s| serde_json::from_str::<VaultMeta>(&s).ok())
+        .map(|m| m.use_keychain)
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -54,10 +67,17 @@ pub fn get_vault_status(state: State<'_, AppState>) -> Result<VaultStatus, AppEr
         .lock()
         .map_err(|_| AppError::Database("Lock poisoned".into()))?
         .is_some();
+    let use_keychain = if initialized {
+        read_use_keychain_flag(&state.vault_root)
+    } else {
+        false
+    };
     Ok(VaultStatus {
         initialized,
         unlocked,
         vault_root: state.vault_root.to_string_lossy().to_string(),
+        use_keychain,
+        touch_id_available: is_touchid_available(),
     })
 }
 
@@ -83,7 +103,13 @@ pub async fn init_vault(
         let dek_hex = derive_sqlcipher_key_hex(&passphrase, salt_hex.as_bytes())?;
         let dek_fingerprint = compute_dek_fingerprint(&dek_hex);
         let actual_keychain = if use_keychain {
-            store_vault_dek(&dek_hex).is_ok()
+            match store_vault_dek(&dek_hex) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("[security] Failed to store vault DEK in OS keyring: {e}");
+                    false
+                }
+            }
         } else {
             false
         };
@@ -112,6 +138,8 @@ pub async fn init_vault(
             initialized: true,
             unlocked: true,
             vault_root: vault_root.to_string_lossy().to_string(),
+            use_keychain: actual_keychain,
+            touch_id_available: is_touchid_available(),
         })
     })
     .await
@@ -133,7 +161,8 @@ pub async fn unlock_vault(
         let mut meta: VaultMeta = serde_json::from_str(&meta_str)?;
         let db_path = vault_root.join("mcraft.db");
 
-        let (pool, derived_for_keychain) = if let Some(pass) = passphrase {
+        let normalized_passphrase = passphrase.filter(|p| !p.trim().is_empty());
+        let (pool, derived_for_keychain) = if let Some(pass) = normalized_passphrase {
             let derived = derive_sqlcipher_key_hex(&pass, meta.salt_hex.as_bytes())?;
             if let Some(ref expected_fp) = meta.dek_fingerprint {
                 if compute_dek_fingerprint(&derived) != *expected_fp {
@@ -153,17 +182,30 @@ pub async fn unlock_vault(
             }
         } else if meta.use_keychain {
             let dek_hex = load_vault_dek()?.ok_or_else(|| {
-                AppError::Security("Passphrase required (OS Keychain entry not found)".into())
+                AppError::Security(
+                    "Saved vault key needs to be refreshed once. Enter your master passphrase to unlock and enable Touch ID / Keyring unlock."
+                        .into(),
+                )
             })?;
-            let pool = init_pool(&db_path, dek_hex)?;
+            authenticate_for_vault_unlock("unlock your MCraft encrypted vault")?;
+            let pool = init_pool(&db_path, dek_hex).map_err(|_| {
+                AppError::Security(
+                    "Saved vault key did not match this vault. Enter your master passphrase to refresh it."
+                        .into(),
+                )
+            })?;
             (pool, None)
         } else {
-            return Err(AppError::Security("Master passphrase required".into()));
+            return Err(AppError::Security(
+                "Master passphrase required (OS Keychain unlock is disabled for this vault).".into(),
+            ));
         };
 
         if let Some(ref derived) = derived_for_keychain {
             if meta.use_keychain {
-                let _ = store_vault_dek(derived);
+                if let Err(e) = store_vault_dek(derived) {
+                    eprintln!("[security] Failed to refresh vault DEK in OS keyring: {e}");
+                }
             }
         }
 
@@ -178,6 +220,8 @@ pub async fn unlock_vault(
             initialized: true,
             unlocked: true,
             vault_root: vault_root.to_string_lossy().to_string(),
+            use_keychain: meta.use_keychain,
+            touch_id_available: is_touchid_available(),
         })
     })
     .await
@@ -199,6 +243,8 @@ pub fn try_auto_unlock_blocking(
                 initialized: true,
                 unlocked: true,
                 vault_root: vault_root_str,
+                use_keychain: read_use_keychain_flag(vault_root),
+                touch_id_available: is_touchid_available(),
             });
         }
     }
@@ -209,6 +255,8 @@ pub fn try_auto_unlock_blocking(
             initialized: false,
             unlocked: false,
             vault_root: vault_root_str,
+            use_keychain: false,
+            touch_id_available: is_touchid_available(),
         });
     }
 
@@ -219,6 +267,8 @@ pub fn try_auto_unlock_blocking(
                 initialized: false,
                 unlocked: false,
                 vault_root: vault_root_str,
+                use_keychain: false,
+                touch_id_available: is_touchid_available(),
             });
         }
     };
@@ -229,6 +279,8 @@ pub fn try_auto_unlock_blocking(
                 initialized: true,
                 unlocked: false,
                 vault_root: vault_root_str,
+                use_keychain: false,
+                touch_id_available: is_touchid_available(),
             });
         }
     };
@@ -248,6 +300,8 @@ pub fn try_auto_unlock_blocking(
                     initialized: true,
                     unlocked: true,
                     vault_root: vault_root_str,
+                    use_keychain: true,
+                    touch_id_available: is_touchid_available(),
                 });
             }
         }
@@ -270,7 +324,9 @@ pub fn try_auto_unlock_blocking(
                     }
                 }
                 if meta.use_keychain {
-                    let _ = store_vault_dek(&derived);
+                    if let Err(e) = store_vault_dek(&derived) {
+                        eprintln!("[security] Failed to seed vault DEK in OS keyring: {e}");
+                    }
                 }
                 spawn_audit_event_bg(pool.clone(), "vault_unlocked");
                 let mut guard = pool_slot
@@ -281,6 +337,8 @@ pub fn try_auto_unlock_blocking(
                     initialized: true,
                     unlocked: true,
                     vault_root: vault_root_str,
+                    use_keychain: meta.use_keychain,
+                    touch_id_available: is_touchid_available(),
                 });
             }
         }
@@ -290,6 +348,8 @@ pub fn try_auto_unlock_blocking(
         initialized: true,
         unlocked: false,
         vault_root: vault_root_str,
+        use_keychain: meta.use_keychain,
+        touch_id_available: is_touchid_available(),
     })
 }
 
@@ -314,6 +374,8 @@ pub async fn auto_unlock_vault(state: State<'_, AppState>) -> Result<VaultStatus
                 initialized: true,
                 unlocked: true,
                 vault_root: vault_root_str,
+                use_keychain: read_use_keychain_flag(&state.vault_root),
+                touch_id_available: is_touchid_available(),
             });
         }
     }
@@ -344,6 +406,8 @@ pub fn lock_vault(state: State<'_, AppState>) -> Result<VaultStatus, AppError> {
         initialized: meta_path(&state.vault_root).exists(),
         unlocked: false,
         vault_root: state.vault_root.to_string_lossy().to_string(),
+        use_keychain: read_use_keychain_flag(&state.vault_root),
+        touch_id_available: is_touchid_available(),
     })
 }
 
@@ -391,6 +455,7 @@ pub fn reset_vault(state: State<'_, AppState>) -> Result<VaultStatus, AppError> 
     }
     state.set_session(None);
     crate::engines::school_lan_host::stop_school_lan_host(&state);
+    delete_vault_dek();
 
     for name in [
         "vault_meta.json",
@@ -408,6 +473,8 @@ pub fn reset_vault(state: State<'_, AppState>) -> Result<VaultStatus, AppError> 
         initialized: false,
         unlocked: false,
         vault_root: state.vault_root.to_string_lossy().to_string(),
+        use_keychain: false,
+        touch_id_available: is_touchid_available(),
     })
 }
 

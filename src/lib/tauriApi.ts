@@ -37,6 +37,7 @@ import type {
   ClassAttendanceSummary,
   SchoolLanHostStatus,
   CloudflareTunnelStatus,
+  CompanionEnginesStatus,
   StudentAttendanceReport,
   AdminAttendanceOverview,
   BulkRosterImportResult,
@@ -249,7 +250,9 @@ export const tauriApi = {
   initVault: (passphrase: string, useKeychain: boolean) =>
     callIpc<VaultStatus>("init_vault", { passphrase, useKeychain }),
   unlockVault: (passphrase?: string) =>
-    callIpc<VaultStatus>("unlock_vault", { passphrase: passphrase ?? null }),
+    callIpc<VaultStatus>("unlock_vault", {
+      passphrase: passphrase && passphrase.trim().length > 0 ? passphrase : null,
+    }),
   lockVault: async (): Promise<VaultStatus> => {
     clearAllQueryCache();
     return isTauriRuntime()
@@ -635,14 +638,25 @@ export const tauriApi = {
 
   // NCERT & Board News
   listNcertBooks: async (): Promise<JsonDocument<NcertBookPayload>[]> =>
-    shouldUseRemoteOrTauri() ? callIpc("list_ncert_books") : devReadTable("ncert_books"),
-  attachLocalNcertPdf: async (bookId: string, sourcePdfPath: string) =>
-    callIpc<JsonDocument<NcertBookPayload>>("attach_local_ncert_pdf", { bookId, sourcePdfPath }),
-  downloadNcertChapterPdf: async (bookId: string, chapterNumber: number) =>
-    callIpc<JsonDocument<NcertBookPayload>>("download_ncert_chapter_pdf", {
+    shouldUseRemoteOrTauri()
+      ? cachedCall("ncert_books", 600_000, () => callIpc("list_ncert_books"))
+      : devReadTable("ncert_books"),
+  attachLocalNcertPdf: async (bookId: string, sourcePdfPath: string) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("attach_local_ncert_pdf", {
+      bookId,
+      sourcePdfPath,
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
+  downloadNcertChapterPdf: async (bookId: string, chapterNumber: number) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("download_ncert_chapter_pdf", {
       bookId,
       chapterNumber,
-    }),
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
   readNcertPdfBytes: async (bookId: string, chapterNumber?: number): Promise<ArrayBuffer> =>
     callIpc<ArrayBuffer>("read_ncert_pdf_bytes", {
       bookId,
@@ -700,8 +714,8 @@ export const tauriApi = {
     x?: number,
     y?: number,
     color?: string
-  ) =>
-    callIpc<JsonDocument<NcertBookPayload>>("save_ncert_annotation", {
+  ) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("save_ncert_annotation", {
       bookId,
       chapterId,
       page,
@@ -709,68 +723,99 @@ export const tauriApi = {
       x: x ?? null,
       y: y ?? null,
       color: color ?? null,
-    }),
-  deleteNcertAnnotation: async (bookId: string, annotationId: string) =>
-    callIpc<JsonDocument<NcertBookPayload>>("delete_ncert_annotation", {
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
+  deleteNcertAnnotation: async (bookId: string, annotationId: string) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("delete_ncert_annotation", {
       bookId,
       annotationId,
-    }),
-  saveNcertHighlight: async (bookId: string, highlight: NcertHighlight) =>
-    callIpc<JsonDocument<NcertBookPayload>>("save_ncert_highlight", {
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
+  saveNcertHighlight: async (bookId: string, highlight: NcertHighlight) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("save_ncert_highlight", {
       bookId,
       highlight,
-    }),
-  deleteNcertHighlight: async (bookId: string, highlightId: string) =>
-    callIpc<JsonDocument<NcertBookPayload>>("delete_ncert_highlight", {
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
+  deleteNcertHighlight: async (bookId: string, highlightId: string) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("delete_ncert_highlight", {
       bookId,
       highlightId,
-    }),
-  saveNcertMarkup: async (bookId: string, markup: NcertMarkup) =>
-    callIpc<JsonDocument<NcertBookPayload>>("save_ncert_markup", {
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
+  saveNcertMarkup: async (bookId: string, markup: NcertMarkup) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("save_ncert_markup", {
       bookId,
       markup,
-    }),
-  upsertNcertMarkup: async (bookId: string, markup: NcertMarkup) =>
-    callIpc<JsonDocument<NcertBookPayload>>("upsert_ncert_markup", {
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
+  upsertNcertMarkup: async (bookId: string, markup: NcertMarkup) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("upsert_ncert_markup", {
       bookId,
       markup,
-    }),
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
   replaceChapterMarkups: async (
     bookId: string,
     chapterId: string,
     highlights: NcertHighlight[],
     markups: NcertMarkup[]
-  ) =>
-    callIpc<JsonDocument<NcertBookPayload>>("replace_chapter_markups", {
+  ) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("replace_chapter_markups", {
       bookId,
       chapterId,
       highlights,
       markups,
-    }),
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
   saveExportedPdfBytes: async (destPath: string, pdfBytes: number[]): Promise<string> =>
     callIpc<string>("save_exported_pdf_bytes", {
       destPath,
       pdfBytes,
     }),
-  deleteNcertMarkup: async (bookId: string, markupId: string) =>
-    callIpc<JsonDocument<NcertBookPayload>>("delete_ncert_markup", {
+  deleteNcertMarkup: async (bookId: string, markupId: string) => {
+    const res = await callIpc<JsonDocument<NcertBookPayload>>("delete_ncert_markup", {
       bookId,
       markupId,
-    }),
+    });
+    invalidateCache("ncert_books");
+    return res;
+  },
   listBoardSources: async (): Promise<BoardFeedSource[]> =>
-    shouldUseRemoteOrTauri() ? callIpc("list_board_sources") : [],
-  refreshBoardNews: async (boardCodeFilter?: string, stateCodeFilter?: string): Promise<number> =>
     shouldUseRemoteOrTauri()
-      ? callIpc("refresh_board_news", {
-          boardCodeFilter: boardCodeFilter ?? null,
-          stateCodeFilter: stateCodeFilter ?? null,
-        })
-      : 0,
+      ? cachedCall("board_sources", 600_000, () => callIpc("list_board_sources"))
+      : [],
+  refreshBoardNews: async (boardCodeFilter?: string, stateCodeFilter?: string): Promise<number> => {
+    if (!shouldUseRemoteOrTauri()) return 0;
+    const count = await callIpc<number>("refresh_board_news", {
+      boardCodeFilter: boardCodeFilter ?? null,
+      stateCodeFilter: stateCodeFilter ?? null,
+    });
+    invalidateCache("board_news");
+    return count;
+  },
   listBoardNews: async (): Promise<JsonDocument<BoardNewsPayload>[]> =>
-    shouldUseRemoteOrTauri() ? callIpc("list_board_news") : devReadTable("board_news"),
+    shouldUseRemoteOrTauri()
+      ? cachedCall("board_news", 60_000, () => callIpc("list_board_news"))
+      : devReadTable("board_news"),
   toggleBookmarkNews: async (newsId: string, isBookmarked: number): Promise<void> => {
     if (shouldUseRemoteOrTauri()) {
       await callIpc("toggle_bookmark_news", { newsId, isBookmarked });
+      invalidateCache("board_news");
       invalidateCache("dashboard_bootstrap");
       return;
     }
@@ -780,6 +825,7 @@ export const tauriApi = {
       found.payload.is_bookmarked = isBookmarked;
       devWriteTable("board_news", docs);
     }
+    invalidateCache("board_news");
     invalidateCache("dashboard_bootstrap");
   },
 
@@ -2573,7 +2619,9 @@ export const tauriApi = {
 
   // All-India Class 10/11/12 & JEE/NEET Exam Prep & One-Click Paper Engine
   listIndianExamBoards: async (): Promise<import("./types").IndianExamBoardSpec[]> =>
-    shouldUseRemoteOrTauri() ? callIpc("list_indian_exam_boards") : [],
+    shouldUseRemoteOrTauri()
+      ? cachedCall("indian_exam_boards", 600_000, () => callIpc("list_indian_exam_boards"))
+      : [],
   getSyllabusChapters: async (
     boardCode: string,
     grade: string,
@@ -2967,6 +3015,30 @@ export const tauriApi = {
     callIpc("school_lan_tunnel_get_status"),
   schoolLanTunnelInstallCloudflared: async (): Promise<CloudflareTunnelStatus> =>
     callIpc("school_lan_tunnel_install_cloudflared"),
+  getCompanionEnginesStatus: async (): Promise<CompanionEnginesStatus> =>
+    isTauriRuntime()
+      ? callIpc("get_companion_engines_status")
+      : {
+          deckcraft: {
+            id: "deckcraft",
+            name: "DeckCraft CLI",
+            repo: "storytold/deckcraft",
+            installed: false,
+            path: null,
+            install_dir: "",
+          },
+          wordcraft: {
+            id: "wordcraft",
+            name: "WordCraft CLI",
+            repo: "storytold/wordcraft",
+            installed: false,
+            path: null,
+            install_dir: "",
+          },
+        },
+  installCompanionEngine: async (
+    engine: "deckcraft" | "wordcraft"
+  ): Promise<CompanionEnginesStatus> => callIpc("install_companion_engine", { engine }),
 
   lanDiscoverHosts: async (timeoutMs?: number): Promise<DiscoveredLanHost[]> =>
     callIpc("lan_discover_hosts", { timeoutMs: timeoutMs ?? 1500 }),

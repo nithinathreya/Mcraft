@@ -198,22 +198,18 @@ pub fn generate_hex_secret_32() -> String {
 }
 
 pub fn save_keychain_secret(user: &str, value: &str) -> Result<(), AppError> {
-    let entry = keyring::Entry::new(CF_KEYRING_SERVICE, user)
-        .map_err(|e| AppError::Security(format!("Keychain init failed: {e}")))?;
-    entry
-        .set_password(value)
-        .map_err(|e| AppError::Security(format!("Keychain save failed: {e}")))
+    crate::security::crypto::store_platform_secret(CF_KEYRING_SERVICE, user, value)
 }
 
 pub fn read_keychain_secret(user: &str) -> Option<String> {
-    let entry = keyring::Entry::new(CF_KEYRING_SERVICE, user).ok()?;
-    entry.get_password().ok().filter(|s| !s.trim().is_empty())
+    crate::security::crypto::get_platform_secret(CF_KEYRING_SERVICE, user)
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())
 }
 
 pub fn delete_keychain_secret(user: &str) {
-    if let Ok(entry) = keyring::Entry::new(CF_KEYRING_SERVICE, user) {
-        let _ = entry.delete_credential();
-    }
+    crate::security::crypto::delete_platform_secret(CF_KEYRING_SERVICE, user);
 }
 
 pub fn load_edge_config(state: &AppState) -> Option<CloudflareEdgeConfig> {

@@ -160,8 +160,8 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
   const [showWmCleaner, setShowWmCleaner] = useState(false);
 
   useEffect(() => {
-    if (!pdfDoc) {
-      setRepeatedWatermarks([]);
+    if (!pdfDoc || viewMode === "visual") {
+      if (!pdfDoc) setRepeatedWatermarks([]);
       return;
     }
     let cancelled = false;
@@ -173,7 +173,7 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, defaultExportName]);
+  }, [pdfDoc, defaultExportName, viewMode]);
 
   const { result: proofreadResult } = useProofreadPdfPage({
     docKey: defaultExportName,
@@ -361,8 +361,10 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
   }, [viewMode, textSpans, zoom]);
 
   // Load PDFDocumentProxy when bytes change (with CMaps & standard fonts for Indic/Urdu PDFs)
+  // Also pre-compute initial mobile/tablet auto-fit zoom BEFORE first paint to prevent double-render jitter
   useEffect(() => {
     let cancelled = false;
+    let loadedDoc: pdfjsLib.PDFDocumentProxy | null = null;
     const copy = new Uint8Array(pdfBytes);
     const task = pdfjsLib.getDocument({
       data: copy,
@@ -372,21 +374,53 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
       useSystemFonts: true,
     });
     task.promise
-      .then((doc) => {
+      .then(async (doc) => {
         if (cancelled) {
-          doc.destroy();
+          doc.destroy().catch(() => {});
           return;
         }
-        setPdfDoc(doc);
+        loadedDoc = doc;
+        try {
+          const p1 = await doc.getPage(1);
+          if (cancelled) {
+            doc.destroy().catch(() => {});
+            return;
+          }
+          const naturalW = p1.getViewport({ scale: 1 }).width;
+          setBasePageWidth(naturalW);
+          if (
+            typeof window !== "undefined" &&
+            window.innerWidth < 1024 &&
+            scrollContainerRef.current
+          ) {
+            const availW = Math.max(
+              240,
+              scrollContainerRef.current.clientWidth - (window.innerWidth < 640 ? 12 : 32)
+            );
+            const fit = Math.max(0.35, Math.min(1.4, Number((availW / naturalW).toFixed(2))));
+            autoFittedDocRef.current = doc;
+            setZoom(fit);
+          }
+        } catch {
+          // keep default zoom/width if page 1 preview fails
+        }
+        if (cancelled) {
+          doc.destroy().catch(() => {});
+          return;
+        }
         setTotalPages(doc.numPages);
+        setPdfDoc(doc);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
+      if (loadedDoc) {
+        loadedDoc.destroy().catch(() => {});
+      }
     };
   }, [pdfBytes]);
 
-  // Render HiDPI page + viewport-aligned TextLayer
+  // Render HiDPI page offscreen then blit atomically (eliminates white flash & progressive jitter)
   useEffect(() => {
     if (!pdfDoc || !canvasRef.current) return;
     let cancelled = false;
@@ -398,8 +432,6 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
       if (cancelled || !canvasRef.current) return;
 
       const baseVp = page.getViewport({ scale: 1 });
-      setBasePageWidth(baseVp.width);
-      // Auto-fit newly loaded PDFs to the phone/tablet viewport width once per document
       if (
         autoFittedDocRef.current !== pdfDoc &&
         typeof window !== "undefined" &&
@@ -412,6 +444,7 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
           scrollContainerRef.current.clientWidth - (window.innerWidth < 640 ? 12 : 32)
         );
         const fit = Math.max(0.35, Math.min(1.4, Number((availW / baseVp.width).toFixed(2))));
+        setBasePageWidth(baseVp.width);
         if (Math.abs(fit - zoom) > 0.04) {
           setZoom(fit);
           return;
@@ -419,21 +452,32 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
       }
 
       const viewport = page.getViewport({ scale: zoom });
-      setPageSize({ width: Math.floor(viewport.width), height: Math.floor(viewport.height) });
+      const cssW = Math.floor(viewport.width);
+      const cssH = Math.floor(viewport.height);
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const canvas = canvasRef.current;
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = `${Math.floor(viewport.width)}px`;
-      canvas.style.height = `${Math.floor(viewport.height)}px`;
 
+      const offscreen = document.createElement("canvas");
+      offscreen.width = Math.floor(viewport.width * dpr);
+      offscreen.height = Math.floor(viewport.height * dpr);
+      const offCtx = offscreen.getContext("2d");
+      if (!offCtx) return;
+      offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      renderTask = page.render({ canvasContext: offCtx, viewport });
+      await renderTask.promise;
+      if (cancelled || !canvasRef.current) return;
+
+      // Atomic swap to visible canvas once full page has finished rendering
+      const canvas = canvasRef.current;
+      canvas.width = offscreen.width;
+      canvas.height = offscreen.height;
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      renderTask = page.render({ canvasContext: ctx, viewport });
-      await renderTask.promise;
-      if (cancelled) return;
+      ctx.drawImage(offscreen, 0, 0);
+      setBasePageWidth(baseVp.width);
+      setPageSize({ width: cssW, height: cssH });
 
       // Extract exact viewport-aligned text spans for native drag-to-highlight & layout/flow modes
       const tc = await page.getTextContent();

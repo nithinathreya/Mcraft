@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import { shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type {
@@ -404,6 +404,9 @@ export function useProofreadPdfPage(args: {
 
   const [result, setResult] = useState<ProofreadPageResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const repeatedKey = repeatedWatermarks.join("\0");
+  const repeatedRef = useRef(repeatedWatermarks);
+  repeatedRef.current = repeatedWatermarks;
 
   useEffect(() => {
     if (!active || items.length === 0) {
@@ -411,7 +414,8 @@ export function useProofreadPdfPage(args: {
       return;
     }
 
-    const cacheKey = `v3::${docKey}::p${pageNumber}::z${zoom.toFixed(2)}::v${enableViterbi ? 1 : 0}::w${stripWatermarks ? 1 : 0}::l${langHint ?? "auto"}::n${items.length}::r${repeatedWatermarks.length}`;
+    const activeRepeated = repeatedRef.current;
+    const cacheKey = `v3::${docKey}::p${pageNumber}::z${zoom.toFixed(2)}::v${enableViterbi ? 1 : 0}::w${stripWatermarks ? 1 : 0}::l${langHint ?? "auto"}::n${items.length}::r${activeRepeated.length}`;
     const cached = pageResultCache.get(cacheKey);
     if (cached) {
       setResult(cached);
@@ -426,7 +430,7 @@ export function useProofreadPdfPage(args: {
       langHint,
       enableViterbi,
       stripWatermarks,
-      repeatedWatermarks
+      activeRepeated
     );
     setResult(preview);
 
@@ -445,7 +449,7 @@ export function useProofreadPdfPage(args: {
         zoom,
         enable_viterbi: enableViterbi,
         strip_watermarks: stripWatermarks,
-        repeated_watermarks: repeatedWatermarks,
+        repeated_watermarks: activeRepeated,
         items,
       })
       .then((rustRes) => {
@@ -463,7 +467,7 @@ export function useProofreadPdfPage(args: {
     return () => {
       cancelled = true;
     };
-  }, [docKey, pageNumber, zoom, langHint, enableViterbi, stripWatermarks, repeatedWatermarks, items, viewportWidth, viewportHeight, active]);
+  }, [docKey, pageNumber, zoom, langHint, enableViterbi, stripWatermarks, repeatedKey, items, viewportWidth, viewportHeight, active]);
 
   return { result, loading };
 }

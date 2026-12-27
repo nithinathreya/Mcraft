@@ -7,6 +7,7 @@ pub mod classroom_lan_server;
 pub mod cloud_folder_bridge;
 pub mod cloudflare_deploy;
 pub mod cloudflare_tunnel;
+pub mod companion_installer;
 pub mod completion_engine;
 pub mod demo_seeder;
 pub mod gradebook_engine;

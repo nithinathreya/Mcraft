@@ -51,6 +51,7 @@ jobs:
             file \
             pkg-config \
             libssl-dev \
+            libdbus-1-dev \
             libsecret-1-dev \
             libwebkit2gtk-4.1-dev \
             libjavascriptcoregtk-4.1-dev \
@@ -117,8 +118,14 @@ jobs:
             - **Windows (x64)**: `.msi` / `-setup.exe`
             - **Linux (x64)**: `.AppImage` / `.deb`
 
+            ### What's New
+            - **Optional 1-Click Companion Engines**: Download `deckcraft-cli` and `wordcraft-cli` directly from upstream GitHub Releases inside Setup Wizard or Settings (zero `sudo` / admin rights required).
+            - **Cross-Platform Keyring & macOS Touch ID**: Enabled real OS backends (`apple-native`, `windows-native`, `sync-secret-service`) with AES-256-GCM encrypted fallback stores and native macOS `LocalAuthentication` Touch ID vault unlock (eliminating ad-hoc Keychain ACL password loops).
+            - **NCERT Hub Performance**: Progressive catalog windowing (48 cards per batch with infinite scroll), memoized cards (`content-visibility: auto`), deferred search, and 10-minute query caching for smooth scrolling across 1,179 books.
+            - **UI Stability & Jitter Fixes**: Double-buffered PDF canvas rendering, eliminated Board News double-fetching, stable scrollbar gutters, and skeleton loaders across Exam Prep and NCERT Hub.
+
             ### Notes
-            - Built without the optional external `deckcraft-cli` / `wordcraft-cli` PPTX/DOCX sidecars (native Rust Slide Studio IR, Prepare Notes, School LAN, Mobile UI, and Cloudflare Quick Tunnel work out of the box).
+            - Built without the optional external `deckcraft-cli` / `wordcraft-cli` PPTX/DOCX sidecars (installable optionally from Setup/Settings; native Rust Slide Studio IR, Prepare Notes, School LAN, Mobile UI, and Cloudflare Quick Tunnel work out of the box).
             - macOS builds are unsigned (`ad-hoc`); right-click → **Open** on first launch if Gatekeeper prompts.
             - Windows builds are unsigned; click **More info → Run anyway** if SmartScreen prompts.
           releaseDraft: false

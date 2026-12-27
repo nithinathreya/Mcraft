@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExternalLink,
   BookOpen,
@@ -62,13 +62,130 @@ const HIGHLIGHT_COLORS = [
   { id: "pink", label: "Pink", hex: "#fbcfe8", stroke: "#db2777" },
 ] as const;
 
+const CATALOG_BATCH_SIZE = 48;
+
+interface NcertBookCardProps {
+  book: JsonDocument<NcertBookPayload>;
+  onOpen: (book: JsonDocument<NcertBookPayload>) => void;
+}
+
+const NcertBookCard: React.FC<NcertBookCardProps> = React.memo(({ book, onOpen }) => {
+  const hlCount = book.payload.highlights?.length ?? 0;
+  const mkCount = book.payload.markups?.length ?? 0;
+  const noteCount = book.payload.annotations.length;
+  return (
+    <div style={{ contentVisibility: "auto", containIntrinsicSize: "0 156px" }}>
+      <SurfaceCard interactive className="flex h-full flex-col justify-between p-4">
+        <div>
+          <div className="flex items-center justify-between text-xs">
+            <span className="rounded bg-[var(--bg-active)] px-2 py-0.5 font-semibold text-[var(--accent-primary)]">
+              Class {book.payload.grade_level} • {book.payload.subject_category}
+            </span>
+            <span className="uppercase text-[var(--text-muted)]">
+              {book.payload.language_code}
+            </span>
+          </div>
+          <h2 className="mt-2.5 text-base font-semibold">{book.payload.book_title}</h2>
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+            <BookOpen className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            {book.payload.chapters.length} chapters
+            {book.payload.local_pdf_relpath && (
+              <span className="ml-2 rounded bg-[var(--status-success-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-success)]">
+                PDF Cached
+              </span>
+            )}
+          </p>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+          <button
+            type="button"
+            onClick={() => openExternalUrl(book.payload.ncert_portal_url)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] hover:underline"
+          >
+            NCERT Portal <ExternalLink className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpen(book)}
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)]"
+          >
+            <FileCheck className="h-3.5 w-3.5" />
+            Read &amp; Markup ({hlCount + mkCount + noteCount})
+          </button>
+        </div>
+      </SurfaceCard>
+    </div>
+  );
+});
+NcertBookCard.displayName = "NcertBookCard";
+
+interface NcertCatalogGridProps {
+  books: JsonDocument<NcertBookPayload>[];
+  visibleCount: number;
+  onLoadMore: () => void;
+  onOpenBook: (book: JsonDocument<NcertBookPayload>) => void;
+}
+
+const NcertCatalogGrid: React.FC<NcertCatalogGridProps> = React.memo(
+  ({ books, visibleCount, onLoadMore, onOpenBook }) => {
+    const sentinelRef = useRef<HTMLDivElement | null>(null);
+    const hasMore = visibleCount < books.length;
+    const shown = useMemo(() => books.slice(0, visibleCount), [books, visibleCount]);
+
+    useEffect(() => {
+      if (!hasMore || typeof IntersectionObserver === "undefined") return;
+      const el = sentinelRef.current;
+      if (!el) return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            onLoadMore();
+          }
+        },
+        { rootMargin: "480px 0px" }
+      );
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, [hasMore, onLoadMore]);
+
+    return (
+      <>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {shown.map((book) => (
+            <NcertBookCard key={book.id} book={book} onOpen={onOpenBook} />
+          ))}
+        </div>
+        {hasMore && (
+          <div ref={sentinelRef} className="flex flex-col items-center gap-2 py-4">
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Showing {shown.length} of {books.length} books
+            </span>
+            <button
+              type="button"
+              onClick={onLoadMore}
+              className="inline-flex h-8 items-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              Show {Math.min(CATALOG_BATCH_SIZE, books.length - shown.length)} more
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
+);
+NcertCatalogGrid.displayName = "NcertCatalogGrid";
+
 export const NcertHubView: React.FC = () => {
   const [books, setBooks] = useState<JsonDocument<NcertBookPayload>[]>([]);
+  const [loadingBooks, setLoadingBooks] = useState(true);
   const [selectedGrade, setSelectedGrade] = useState<number | "all">("all");
   const [classMenuOpen, setClassMenuOpen] = useState(false);
   const [subjectMenuOpen, setSubjectMenuOpen] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [visibleCount, setVisibleCount] = useState(CATALOG_BATCH_SIZE);
   const [activeBookId, setActiveBookId] = useState<string | null>(null);
 
   // Reader state
@@ -106,6 +223,28 @@ export const NcertHubView: React.FC = () => {
   const [tool, setTool] = useState<ReaderTool>("highlight");
   const [color, setColor] = useState<string>("yellow");
   const pageSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  const loadSeqRef = useRef(0);
+  const focusTimerRef = useRef<number | null>(null);
+
+  const replacePdfDoc = useCallback((next: pdfjsLib.PDFDocumentProxy | null) => {
+    const prev = pdfDocRef.current;
+    pdfDocRef.current = next;
+    setPdfDoc(next);
+    if (prev && prev !== next) {
+      prev.destroy().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+      if (pdfDocRef.current) {
+        pdfDocRef.current.destroy().catch(() => {});
+        pdfDocRef.current = null;
+      }
+    };
+  }, []);
 
   // Margin notes state
   const [newNote, setNewNote] = useState("");
@@ -129,14 +268,29 @@ export const NcertHubView: React.FC = () => {
     setExpandedHighlightIds(new Set());
   }, [activeBookId]);
 
-  const hydrate = useCallback(async () => {
-    const list = await tauriApi.listNcertBooks();
-    setBooks(list);
-  }, []);
-
   useEffect(() => {
-    hydrate();
-  }, [hydrate]);
+    let cancelled = false;
+    setLoadingBooks(true);
+    tauriApi
+      .listNcertBooks()
+      .then((list) => {
+        if (cancelled) return;
+        const sorted = [...list].sort(
+          (a, b) =>
+            a.payload.grade_level - b.payload.grade_level ||
+            a.payload.subject_category.localeCompare(b.payload.subject_category) ||
+            a.payload.book_title.localeCompare(b.payload.book_title)
+        );
+        setBooks(sorted);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingBooks(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeBookId) return;
@@ -163,21 +317,34 @@ export const NcertHubView: React.FC = () => {
     }
   }, [subjects, selectedSubject]);
 
+  const searchIndex = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of books) {
+      map.set(
+        b.id,
+        `${b.payload.book_title} ${b.payload.subject_category}`.toLowerCase()
+      );
+    }
+    return map;
+  }, [books]);
+
   const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return books.filter((b) => {
       if (selectedGrade !== "all" && b.payload.grade_level !== selectedGrade) return false;
       if (selectedSubject !== "All" && b.payload.subject_category !== selectedSubject) return false;
-      if (
-        q &&
-        !b.payload.book_title.toLowerCase().includes(q) &&
-        !b.payload.subject_category.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
+      if (q && !(searchIndex.get(b.id) ?? "").includes(q)) return false;
       return true;
     });
-  }, [books, selectedGrade, selectedSubject, searchQuery]);
+  }, [books, selectedGrade, selectedSubject, deferredSearchQuery, searchIndex]);
+
+  useEffect(() => {
+    setVisibleCount(CATALOG_BATCH_SIZE);
+  }, [selectedGrade, selectedSubject, deferredSearchQuery]);
+
+  const handleLoadMoreBooks = useCallback(() => {
+    setVisibleCount((c) => c + CATALOG_BATCH_SIZE);
+  }, []);
 
   const activeBook = useMemo(
     () => books.find((b) => b.id === activeBookId) ?? null,
@@ -190,6 +357,7 @@ export const NcertHubView: React.FC = () => {
 
   const loadPdfForBook = useCallback(
     async (bookId: string, chapterNum: number, encOverride?: string) => {
+      const seq = ++loadSeqRef.current;
       if (!shouldUseRemoteOrTauri()) {
         setPdfData(null);
         setPdfError("In-app PDF viewing requires the MCraft desktop app or a connected School LAN session.");
@@ -199,8 +367,8 @@ export const NcertHubView: React.FC = () => {
       setPdfError(null);
       try {
         const bytesBuf = await tauriApi.readNcertPdfBytes(bookId, chapterNum);
+        if (seq !== loadSeqRef.current) return;
         const bytesArr = new Uint8Array(bytesBuf);
-        setRawPdfBytes(bytesArr);
         const doc = await pdfjsLib.getDocument({
           data: new Uint8Array(bytesArr),
           cMapUrl: "/pdfjs/cmaps/",
@@ -208,7 +376,12 @@ export const NcertHubView: React.FC = () => {
           standardFontDataUrl: "/pdfjs/standard_fonts/",
           useSystemFonts: true,
         }).promise;
-        setPdfDoc(doc);
+        if (seq !== loadSeqRef.current) {
+          doc.destroy().catch(() => {});
+          return;
+        }
+        setRawPdfBytes(bytesArr);
+        replacePdfDoc(doc);
         setVisualPageCount(doc.numPages);
         setCurrentPage(1);
         setNewNotePage(1);
@@ -220,11 +393,16 @@ export const NcertHubView: React.FC = () => {
             forceEncoding: enc,
             forceOcr: enc === "ocr",
           })
-          .then((textRes) => setPdfData(textRes))
-          .catch(() => setPdfData(null));
+          .then((textRes) => {
+            if (seq === loadSeqRef.current) setPdfData(textRes);
+          })
+          .catch(() => {
+            if (seq === loadSeqRef.current) setPdfData(null);
+          });
       } catch (err) {
+        if (seq !== loadSeqRef.current) return;
         setRawPdfBytes(null);
-        setPdfDoc(null);
+        replacePdfDoc(null);
         setVisualPageCount(0);
         setPdfData(null);
         setPdfError(
@@ -235,19 +413,26 @@ export const NcertHubView: React.FC = () => {
         setLoadingPdf(false);
       }
     },
-    []
+    [forceEncoding, replacePdfDoc]
   );
 
-  const openBookReader = (book: JsonDocument<NcertBookPayload>) => {
-    setActiveBookId(book.id);
-    const firstCh = book.payload.chapters[0]?.number ?? 1;
-    setSelectedChapter(firstCh);
-    setCurrentPage(1);
-    setNewNotePage(1);
-    setPdfData(null);
-    setPdfError(null);
-    loadPdfForBook(book.id, firstCh);
-  };
+  const openBookReader = useCallback(
+    (book: JsonDocument<NcertBookPayload>) => {
+      const firstCh = book.payload.chapters[0]?.number ?? 1;
+      setActiveBookId(book.id);
+      setSelectedChapter(firstCh);
+      setCurrentPage(1);
+      setNewNotePage(1);
+      setRawPdfBytes(null);
+      replacePdfDoc(null);
+      setVisualPageCount(0);
+      setPdfData(null);
+      setPdfError(null);
+      setLoadingPdf(true);
+      loadPdfForBook(book.id, firstCh);
+    },
+    [loadPdfForBook, replacePdfDoc]
+  );
 
   const handleDownloadChapter = async () => {
     if (!activeBook) return;
@@ -392,8 +577,8 @@ export const NcertHubView: React.FC = () => {
   const [fallbackRepeatedWatermarks, setFallbackRepeatedWatermarks] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!pdfDoc) {
-      setFallbackRepeatedWatermarks([]);
+    if (!pdfDoc || viewMode === "visual") {
+      if (!pdfDoc) setFallbackRepeatedWatermarks([]);
       return;
     }
     let cancelled = false;
@@ -405,7 +590,7 @@ export const NcertHubView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, activeBook?.id]);
+  }, [pdfDoc, activeBook?.id, viewMode]);
 
   const { result: fallbackProofread } = useProofreadPdfPage({
     docKey: activeBook?.id ?? "ncert-fallback",
@@ -502,20 +687,38 @@ export const NcertHubView: React.FC = () => {
     return [];
   }, [fallbackProofread, layoutTextItems, currentPageObj, zoom]);
 
-  const pageHighlights = useMemo(
+  const chapterHighlights = useMemo(
     () =>
       (activeBook?.payload.highlights ?? []).filter(
-        (h) => h.page === currentPage && (!activeChapterObj || h.chapter_id === activeChapterObj.chapter_id)
+        (h) => !activeChapterObj || h.chapter_id === activeChapterObj.chapter_id
       ),
-    [activeBook, currentPage, activeChapterObj]
+    [activeBook, activeChapterObj]
+  );
+
+  const chapterMarkups = useMemo(
+    () =>
+      (activeBook?.payload.markups ?? []).filter(
+        (m) => !activeChapterObj || m.chapter_id === activeChapterObj.chapter_id
+      ),
+    [activeBook, activeChapterObj]
+  );
+
+  const chapterAnnotations = useMemo(
+    () =>
+      (activeBook?.payload.annotations ?? []).filter(
+        (a) => !activeChapterObj || a.chapter_id === activeChapterObj.chapter_id
+      ),
+    [activeBook, activeChapterObj]
+  );
+
+  const pageHighlights = useMemo(
+    () => chapterHighlights.filter((h) => h.page === currentPage),
+    [chapterHighlights, currentPage]
   );
 
   const pageMarkups = useMemo(
-    () =>
-      (activeBook?.payload.markups ?? []).filter(
-        (m) => m.page === currentPage && (!activeChapterObj || m.chapter_id === activeChapterObj.chapter_id)
-      ),
-    [activeBook, currentPage, activeChapterObj]
+    () => chapterMarkups.filter((m) => m.page === currentPage),
+    [chapterMarkups, currentPage]
   );
 
   const addNote = async (e: React.FormEvent) => {
@@ -548,7 +751,7 @@ export const NcertHubView: React.FC = () => {
             </span>
           </div>
           <p className="mt-0.5 truncate text-xs text-[var(--text-secondary)]">
-            {books.length} books • In-app reader with highlights &amp; markup
+            {loadingBooks ? "Loading NCERT catalog…" : `${books.length} books`} • In-app reader with highlights &amp; markup
           </p>
         </div>
         <div className="relative w-full shrink-0 sm:w-64">
@@ -705,64 +908,42 @@ export const NcertHubView: React.FC = () => {
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {loadingBooks ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div
+              key={i}
+              className="h-[146px] rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+            >
+              <div className="flex items-center justify-between">
+                <div className="h-4 w-28 rounded bg-[var(--bg-hover)]" />
+                <div className="h-3.5 w-8 rounded bg-[var(--bg-hover)]" />
+              </div>
+              <div className="mt-3 h-5 w-3/4 rounded bg-[var(--bg-hover)]" />
+              <div className="mt-2 h-3.5 w-1/2 rounded bg-[var(--bg-hover)]" />
+              <div className="mt-5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div className="h-3.5 w-20 rounded bg-[var(--bg-hover)]" />
+                <div className="h-7 w-28 rounded bg-[var(--bg-hover)]" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
         <SurfaceCard className="p-8 text-center text-sm text-[var(--text-muted)]">
           No NCERT books match this filter.
         </SurfaceCard>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((book) => {
-            const hlCount = book.payload.highlights?.length ?? 0;
-            const mkCount = book.payload.markups?.length ?? 0;
-            const noteCount = book.payload.annotations.length;
-            return (
-              <SurfaceCard key={book.id} interactive className="flex flex-col justify-between p-4">
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="rounded bg-[var(--bg-active)] px-2 py-0.5 font-semibold text-[var(--accent-primary)]">
-                      Class {book.payload.grade_level} • {book.payload.subject_category}
-                    </span>
-                    <span className="uppercase text-[var(--text-muted)]">
-                      {book.payload.language_code}
-                    </span>
-                  </div>
-                  <h2 className="mt-2.5 text-base font-semibold">{book.payload.book_title}</h2>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                    <BookOpen className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                    {book.payload.chapters.length} chapters
-                    {book.payload.local_pdf_relpath && (
-                      <span className="ml-2 rounded bg-[var(--status-success-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-success)]">
-                        PDF Cached
-                      </span>
-                    )}
-                  </p>
-                </div>
-
-                <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-                  <button
-                    type="button"
-                    onClick={() => openExternalUrl(book.payload.ncert_portal_url)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] hover:underline"
-                  >
-                    NCERT Portal <ExternalLink className="h-3 w-3" />
-                  </button>
-                  <button
-                    onClick={() => openBookReader(book)}
-                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)]"
-                  >
-                    <FileCheck className="h-3.5 w-3.5" />
-                    Read &amp; Markup ({hlCount + mkCount + noteCount})
-                  </button>
-                </div>
-              </SurfaceCard>
-            );
-          })}
-        </div>
+        <NcertCatalogGrid
+          books={filtered}
+          visibleCount={visibleCount}
+          onLoadMore={handleLoadMoreBooks}
+          onOpenBook={openBookReader}
+        />
       )}
 
       {/* Full-Screen In-App NCERT Reader with Markup & Highlight */}
       {activeBook && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-black/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)]">
           {/* Reader Top Bar (clears macOS traffic lights on >=sm, compact single-row on phones) */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-sidebar)] pb-2 pl-3 pr-3 pt-[max(0.5rem,var(--safe-top))] sm:pl-20 sm:pr-4 sm:py-2.5">
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-wrap sm:gap-3">
@@ -780,8 +961,9 @@ export const NcertHubView: React.FC = () => {
                 value={selectedChapter}
                 onChange={async (e) => {
                   const ch = Number(e.target.value);
+                  const seq = ++loadSeqRef.current;
                   setSelectedChapter(ch);
-                  setPdfDoc(null);
+                  replacePdfDoc(null);
                   setRawPdfBytes(null);
                   setVisualPageCount(0);
                   setPdfData(null);
@@ -789,8 +971,8 @@ export const NcertHubView: React.FC = () => {
                   setLoadingPdf(true);
                   try {
                     const bytesBuf = await tauriApi.readNcertPdfBytes(activeBook.id, ch);
+                    if (seq !== loadSeqRef.current) return;
                     const bytesArr = new Uint8Array(bytesBuf);
-                    setRawPdfBytes(bytesArr);
                     const doc = await pdfjsLib.getDocument({
                       data: new Uint8Array(bytesArr),
                       cMapUrl: "/pdfjs/cmaps/",
@@ -798,17 +980,30 @@ export const NcertHubView: React.FC = () => {
                       standardFontDataUrl: "/pdfjs/standard_fonts/",
                       useSystemFonts: true,
                     }).promise;
-                    setPdfDoc(doc);
+                    if (seq !== loadSeqRef.current) {
+                      doc.destroy().catch(() => {});
+                      return;
+                    }
+                    setRawPdfBytes(bytesArr);
+                    replacePdfDoc(doc);
                     setVisualPageCount(doc.numPages);
                     setCurrentPage(1);
                     setNewNotePage(1);
                     setLoadingPdf(false);
 
                     tauriApi
-                      .readNcertPdfPages(activeBook.id, ch)
-                      .then((textRes) => setPdfData(textRes))
-                      .catch(() => setPdfData(null));
+                      .readNcertPdfPages(activeBook.id, ch, {
+                        forceEncoding,
+                        forceOcr: forceEncoding === "ocr",
+                      })
+                      .then((textRes) => {
+                        if (seq === loadSeqRef.current) setPdfData(textRes);
+                      })
+                      .catch(() => {
+                        if (seq === loadSeqRef.current) setPdfData(null);
+                      });
                   } catch {
+                    if (seq !== loadSeqRef.current) return;
                     if (!(/\?[a-z0-9]+=0-/i.test(activeBook.payload.ncert_portal_url) || /\.pdf(\?|$)/i.test(activeBook.payload.ncert_portal_url))) {
                       setPdfError(
                         "State / First Language Kannada PDFs are hosted on the external portal. Click 'Open Textbook Portal' to download, then 'Attach Local PDF' to read & markup offline."
@@ -818,9 +1013,11 @@ export const NcertHubView: React.FC = () => {
                     }
                     try {
                       const updated = await tauriApi.downloadNcertChapterPdf(activeBook.id, ch);
+                      if (seq !== loadSeqRef.current) return;
                       updateBookInList(updated);
                       await loadPdfForBook(activeBook.id, ch);
                     } catch (err) {
+                      if (seq !== loadSeqRef.current) return;
                       setPdfError(
                         typeof err === "object" && err !== null && "message" in err
                           ? String((err as { message: string }).message)
@@ -828,8 +1025,6 @@ export const NcertHubView: React.FC = () => {
                       );
                       setLoadingPdf(false);
                     }
-                  } finally {
-                    setLoadingPdf(false);
                   }
                 }}
                 className="shrink-0 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-xs sm:px-2.5"
@@ -1127,15 +1322,9 @@ export const NcertHubView: React.FC = () => {
                       setCurrentPage(p);
                       setNewNotePage(p);
                     }}
-                    highlights={(activeBook.payload.highlights ?? []).filter(
-                      (h) => !activeChapterObj || h.chapter_id === activeChapterObj.chapter_id
-                    )}
-                    markups={(activeBook.payload.markups ?? []).filter(
-                      (m) => !activeChapterObj || m.chapter_id === activeChapterObj.chapter_id
-                    )}
-                    annotations={activeBook.payload.annotations.filter(
-                      (a) => !activeChapterObj || a.chapter_id === activeChapterObj.chapter_id
-                    )}
+                    highlights={chapterHighlights}
+                    markups={chapterMarkups}
+                    annotations={chapterAnnotations}
                     onAddHighlight={async (hl) => {
                       const updated = await tauriApi.saveNcertHighlight(activeBook.id, hl);
                       updateBookInList(updated);
@@ -1181,7 +1370,8 @@ export const NcertHubView: React.FC = () => {
                     }}
                     onClickPinnedNote={(note) => {
                       setFocusedItemId(note.id);
-                      setTimeout(() => setFocusedItemId(null), 2000);
+                      if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+                      focusTimerRef.current = window.setTimeout(() => setFocusedItemId(null), 2000);
                     }}
                     focusedItemId={focusedItemId}
                     defaultExportName={`${activeBook.id}_ch${selectedChapter}_annotated.pdf`}
@@ -1648,7 +1838,8 @@ export const NcertHubView: React.FC = () => {
                               onClick={() => {
                                 setCurrentPage(hl.page);
                                 setFocusedItemId(hl.id);
-                                setTimeout(() => setFocusedItemId(null), 2000);
+                                if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+                                focusTimerRef.current = window.setTimeout(() => setFocusedItemId(null), 2000);
                               }}
                               className={`flex cursor-pointer items-start justify-between gap-2 rounded border p-2 text-xs transition hover:bg-[var(--bg-hover)] ${
                                 focusedItemId === hl.id
@@ -1743,7 +1934,8 @@ export const NcertHubView: React.FC = () => {
                       onClick={() => {
                         setCurrentPage(mk.page);
                         setFocusedItemId(mk.id);
-                        setTimeout(() => setFocusedItemId(null), 2000);
+                        if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+                        focusTimerRef.current = window.setTimeout(() => setFocusedItemId(null), 2000);
                       }}
                       className={`flex cursor-pointer items-center justify-between rounded border p-2 text-xs hover:bg-[var(--bg-hover)] ${
                         focusedItemId === mk.id

@@ -498,6 +498,9 @@ pub fn run() {
             commands::cloudflare_cmd::cloud_bridge_detect_folders,
             commands::cloudflare_cmd::cloud_bridge_get_status,
             commands::cloudflare_cmd::cloud_bridge_set_folder,
+            // Optional 1-click DeckCraft CLI & WordCraft CLI downloader
+            commands::companion_cmd::get_companion_engines_status,
+            commands::companion_cmd::install_companion_engine,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MCraft application")

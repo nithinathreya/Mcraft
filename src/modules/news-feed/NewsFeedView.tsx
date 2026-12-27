@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Star, ExternalLink, Plus, Search, Trash2, MapPin, ChevronDown, Check } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { openExternalUrl, tauriApi } from "@/lib/tauriApi";
@@ -33,11 +33,13 @@ export const NewsFeedView: React.FC = () => {
   const [sources, setSources] = useState<BoardFeedSource[]>([]);
   const [items, setItems] = useState<JsonDocument<BoardNewsPayload>[]>([]);
   const [customSources, setCustomSources] = useState<CustomSource[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string>("");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshToast, setRefreshToast] = useState<string | null>(null);
   const [customName, setCustomName] = useState("");
   const [customUrl, setCustomUrl] = useState("");
+  const toastTimerRef = useRef<number | null>(null);
 
   const hydrate = useCallback(async () => {
     const [srcList, news, custom] = await Promise.all([
@@ -47,14 +49,24 @@ export const NewsFeedView: React.FC = () => {
     ]);
     setSources(srcList);
     setItems(news);
-    if (news.length > 0 && !news.some((n) => n.id === selectedId)) {
-      setSelectedId(news[0].id);
-    }
+    setSelectedId((prev) =>
+      news.length > 0 && !news.some((n) => n.id === prev) ? news[0].id : prev
+    );
     if (custom) setCustomSources(custom);
-  }, [selectedId]);
+  }, []);
 
   useEffect(() => {
-    hydrate();
+    let cancelled = false;
+    setLoading(true);
+    hydrate()
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
   }, [hydrate]);
 
   const stateOptions = useMemo(() => {
@@ -128,7 +140,8 @@ export const NewsFeedView: React.FC = () => {
           ? `Fetched ${count} live circular(s) from official portals.`
           : "Offline/Portal cache synced. Click any State card to open its official portal."
       );
-      setTimeout(() => setRefreshToast(null), 3500);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setRefreshToast(null), 3500);
     } finally {
       setRefreshing(false);
     }
@@ -350,7 +363,9 @@ export const NewsFeedView: React.FC = () => {
             >
               <span className="truncate">
                 {selectedStateCode === "ALL"
-                  ? `All States (${stateOptions.length})`
+                  ? loading
+                    ? "All States…"
+                    : `All States (${stateOptions.length})`
                   : stateOptions.find(([c]) => c === selectedStateCode)?.[1] ?? selectedStateCode}
               </span>
               <ChevronDown
@@ -475,7 +490,30 @@ export const NewsFeedView: React.FC = () => {
         </SurfaceCard>
       )}
 
-      {viewMode === "statewise" ? (
+      {loading ? (
+        <div className="space-y-4" aria-busy="true">
+          <div className="h-6 w-48 rounded bg-[var(--bg-hover)]" />
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div
+                key={i}
+                className="h-[144px] rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="h-4 w-16 rounded bg-[var(--bg-hover)]" />
+                  <div className="h-4 w-4 rounded bg-[var(--bg-hover)]" />
+                </div>
+                <div className="mt-3 h-4 w-5/6 rounded bg-[var(--bg-hover)]" />
+                <div className="mt-2 h-3.5 w-full rounded bg-[var(--bg-hover)]" />
+                <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
+                  <div className="h-3 w-20 rounded bg-[var(--bg-hover)]" />
+                  <div className="h-3 w-24 rounded bg-[var(--bg-hover)]" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : viewMode === "statewise" ? (
         <div className="space-y-6">
           {groupedByState.map(([code, group]) => (
             <div key={code} className="space-y-3">

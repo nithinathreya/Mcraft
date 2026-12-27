@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
@@ -32,6 +32,7 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
   onToast,
 }) => {
   const [papers, setPapers] = useState<JsonDocument<PyqPaperPayload>[]>([]);
+  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [syncingGit, setSyncingGit] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -48,19 +49,25 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
   const [query, setQuery] = useState("");
   const [yearFilter, setYearFilter] = useState<string>("all");
 
+  const loadSeqRef = useRef(0);
+
   const loadPapers = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const list = await tauriApi.listPyqPapers({
         boardCode,
         gradeOrExam,
       });
-      setPapers(list);
+      if (seq === loadSeqRef.current) setPapers(list);
     } catch {
-      setPapers([]);
+      if (seq === loadSeqRef.current) setPapers([]);
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [boardCode, gradeOrExam]);
 
   useEffect(() => {
+    setLoading(true);
     loadPapers();
   }, [loadPapers]);
 
@@ -320,7 +327,24 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
         </div>
       </SurfaceCard>
 
-      {filtered.length === 0 ? (
+      {loading ? (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div
+              key={i}
+              className="h-[132px] rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+            >
+              <div className="h-3 w-24 rounded bg-[var(--bg-hover)]" />
+              <div className="mt-2 h-4 w-3/4 rounded bg-[var(--bg-hover)]" />
+              <div className="mt-2 h-3 w-1/2 rounded bg-[var(--bg-hover)]" />
+              <div className="mt-4 flex gap-2 border-t border-[var(--border-subtle)] pt-3">
+                <div className="h-7 w-28 rounded bg-[var(--bg-hover)]" />
+                <div className="h-7 w-24 rounded bg-[var(--bg-hover)]" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
         <SurfaceCard className="p-8 text-center">
           <FileText className="mx-auto mb-2 h-8 w-8 text-[var(--text-muted)]" />
           <p className="text-sm font-medium text-[var(--text-primary)]">
@@ -401,7 +425,7 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
         <div className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)]">
           <div
             data-tauri-drag-region
-            className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-20 pr-4"
+            className="flex min-h-12 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] pb-2 pl-3 pr-3 pt-[max(0.5rem,var(--safe-top))] sm:pl-20 sm:pr-4 sm:py-0"
           >
             <div className="min-w-0 flex items-center gap-2.5">
               <FileText className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />

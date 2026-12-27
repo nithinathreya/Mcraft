@@ -99,6 +99,10 @@ pub fn resolve_wordcraft_cli() -> Option<PathBuf> {
         }
     }
 
+    if let Some(p) = crate::engines::companion_installer::find_in_companion_bin_dir("wordcraft-cli") {
+        return Some(p);
+    }
+
     for base in [
         PathBuf::from("."),
         PathBuf::from(".."),

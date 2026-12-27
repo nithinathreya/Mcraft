@@ -148,38 +148,53 @@ export const ExamPrepStudioView: React.FC = () => {
   const [showOptions, setShowOptions] = useState(false);
 
   const [generating, setGenerating] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [activePaper, setActivePaper] = useState<JsonDocument<GeneratedPaperRecord> | null>(null);
   const [history, setHistory] = useState<JsonDocument<GeneratedPaperRecord>[]>([]);
   const [cbtTestId, setCbtTestId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const historySeqRef = useRef(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 5000);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 5000);
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     tauriApi
       .listIndianExamBoards()
       .then((list) => {
-        if (list.length > 0) setBoards(list);
+        if (!cancelled && list.length > 0) setBoards(list);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   const loadHistory = useCallback(async () => {
+    const seq = ++historySeqRef.current;
     try {
       const list = await tauriApi.listGeneratedExamPapers({
         boardCode,
         gradeOrExam: examMode,
       });
-      setHistory(list);
+      if (seq === historySeqRef.current) setHistory(list);
     } catch {
-      setHistory([]);
+      if (seq === historySeqRef.current) setHistory([]);
+    } finally {
+      if (seq === historySeqRef.current) setLoadingHistory(false);
     }
   }, [boardCode, examMode]);
 
   useEffect(() => {
+    setLoadingHistory(true);
     loadHistory();
   }, [loadHistory]);
 
@@ -469,7 +484,7 @@ export const ExamPrepStudioView: React.FC = () => {
           { id: "generator", label: "One-Click Generator", icon: Zap },
           { id: "pyq", label: "PYQ & Answer Key Vault", icon: ShieldCheck },
           { id: "syllabus", label: "NCERT & State Syllabus", icon: Target },
-          { id: "history", label: `Generated Sets (${history.length})`, icon: History },
+          { id: "history", label: `Generated Sets (${loadingHistory ? "…" : history.length})`, icon: History },
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -728,7 +743,19 @@ export const ExamPrepStudioView: React.FC = () => {
 
       {tab === "history" && (
         <div className="space-y-2.5">
-          {history.length === 0 ? (
+          {loadingHistory ? (
+            <div className="space-y-2.5" aria-busy="true">
+              {Array.from({ length: 3 }, (_, i) => (
+                <div
+                  key={i}
+                  className="h-[74px] rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
+                >
+                  <div className="h-3 w-24 rounded bg-[var(--bg-hover)]" />
+                  <div className="mt-2 h-4 w-1/2 rounded bg-[var(--bg-hover)]" />
+                </div>
+              ))}
+            </div>
+          ) : history.length === 0 ? (
             <SurfaceCard className="p-6 text-center text-xs text-[var(--text-secondary)]">
               No papers generated for {boardCode} ({examMode}) yet.
             </SurfaceCard>

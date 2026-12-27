@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { SUPPORTED_LANGUAGES } from "@/i18n/languages";
+import { CompanionEnginesCard } from "@/components/common/CompanionEnginesCard";
 import { INDIAN_CALENDAR_REGIONS } from "@/modules/calendar/indianRegions";
 import { tauriApi } from "@/lib/tauriApi";
 import type {
@@ -886,6 +887,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                     Require profile PIN sign-in when app opens
                   </label>
                 </div>
+
+                <CompanionEnginesCard compact />
               </div>
             )}
           </div>

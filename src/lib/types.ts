@@ -10,6 +10,8 @@ export interface VaultStatus {
   initialized: boolean;
   unlocked: boolean;
   vault_root: string;
+  use_keychain?: boolean;
+  touch_id_available?: boolean;
 }
 
 export interface SubjectAllocation {
@@ -2221,6 +2223,20 @@ export interface CloudflareTunnelStatus {
   cloudflared_path: string | null;
   install_hint: string;
   last_error: string | null;
+}
+
+export interface CompanionEngineStatus {
+  id: "deckcraft" | "wordcraft";
+  name: string;
+  repo: string;
+  installed: boolean;
+  path: string | null;
+  install_dir: string;
+}
+
+export interface CompanionEnginesStatus {
+  deckcraft: CompanionEngineStatus;
+  wordcraft: CompanionEngineStatus;
 }
 
 export interface LanClientStatus {
