@@ -90,10 +90,7 @@ pub(crate) fn persist_note(
     Ok(saved)
 }
 
-#[tauri::command]
-pub async fn get_notes_engine_status(
-    state: State<'_, AppState>,
-) -> Result<NotesEngineStatus, AppError> {
+pub(crate) async fn get_notes_engine_status_lan_core(state: &AppState) -> Result<NotesEngineStatus, AppError> {
     let root = state.vault_root.clone();
     tokio::task::spawn_blocking(move || {
         let notes_dir = notes_vault_root(&root);
@@ -114,6 +111,13 @@ pub async fn get_notes_engine_status(
     })
     .await
     .map_err(|e| AppError::ExternalTool(format!("Status task failed: {e}")))
+}
+
+#[tauri::command]
+pub async fn get_notes_engine_status(
+    state: State<'_, AppState>,
+) -> Result<NotesEngineStatus, AppError> {
+    crate::commands::prepare_notes_cmd::get_notes_engine_status_lan_core(&state).await
 }
 
 // ============================================================================
@@ -208,15 +212,7 @@ fn create_note_from_markdown(
     persist_note(state, note_id, payload, doc_path)
 }
 
-#[tauri::command]
-pub async fn create_prepared_note(
-    state: State<'_, AppState>,
-    title: String,
-    class_id: String,
-    subject_code: String,
-    language_code: String,
-    template: Option<String>,
-) -> Result<PreparedNoteRecord, AppError> {
+pub(crate) async fn create_prepared_note_lan_core(state: &AppState, title: String, class_id: String, subject_code: String, language_code: String, template: Option<String>) -> Result<PreparedNoteRecord, AppError> {
     let note_id = format!("note_{}", Uuid::new_v4().simple());
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     let doc_path = dir.join("note.docx");
@@ -270,10 +266,18 @@ pub async fn create_prepared_note(
 }
 
 #[tauri::command]
-pub async fn read_prepared_note_bytes(
+pub async fn create_prepared_note(
     state: State<'_, AppState>,
-    note_id: String,
-) -> Result<Vec<u8>, AppError> {
+    title: String,
+    class_id: String,
+    subject_code: String,
+    language_code: String,
+    template: Option<String>,
+) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_cmd::create_prepared_note_lan_core(&state, title, class_id, subject_code, language_code, template).await
+}
+
+pub(crate) async fn read_prepared_note_bytes_lan_core(state: &AppState, note_id: String) -> Result<Vec<u8>, AppError> {
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     let doc_path = dir.join("note.docx");
     if !doc_path.exists() {
@@ -285,10 +289,14 @@ pub async fn read_prepared_note_bytes(
 }
 
 #[tauri::command]
-pub async fn read_prepared_note_text(
+pub async fn read_prepared_note_bytes(
     state: State<'_, AppState>,
     note_id: String,
-) -> Result<String, AppError> {
+) -> Result<Vec<u8>, AppError> {
+    crate::commands::prepare_notes_cmd::read_prepared_note_bytes_lan_core(&state, note_id).await
+}
+
+pub(crate) async fn read_prepared_note_text_lan_core(state: &AppState, note_id: String) -> Result<String, AppError> {
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     let doc_path = dir.join("note.docx");
     if !doc_path.exists() {
@@ -300,12 +308,14 @@ pub async fn read_prepared_note_text(
 }
 
 #[tauri::command]
-pub async fn save_prepared_note_bytes(
+pub async fn read_prepared_note_text(
     state: State<'_, AppState>,
     note_id: String,
-    raw_bytes: Vec<u8>,
-    metadata_patch: Option<PreparedNotePayload>,
-) -> Result<PreparedNoteRecord, AppError> {
+) -> Result<String, AppError> {
+    crate::commands::prepare_notes_cmd::read_prepared_note_text_lan_core(&state, note_id).await
+}
+
+pub(crate) async fn save_prepared_note_bytes_lan_core(state: &AppState, note_id: String, raw_bytes: Vec<u8>, metadata_patch: Option<PreparedNotePayload>) -> Result<PreparedNoteRecord, AppError> {
     validate_note_id(&note_id)?;
     validate_docx_zip_magic(&raw_bytes)?;
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
@@ -330,11 +340,16 @@ pub async fn save_prepared_note_bytes(
 }
 
 #[tauri::command]
-pub async fn save_prepared_note_markdown(
+pub async fn save_prepared_note_bytes(
     state: State<'_, AppState>,
     note_id: String,
-    markdown: String,
+    raw_bytes: Vec<u8>,
+    metadata_patch: Option<PreparedNotePayload>,
 ) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_cmd::save_prepared_note_bytes_lan_core(&state, note_id, raw_bytes, metadata_patch).await
+}
+
+pub(crate) async fn save_prepared_note_markdown_lan_core(state: &AppState, note_id: String, markdown: String) -> Result<PreparedNoteRecord, AppError> {
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     let doc_path = dir.join("note.docx");
     let sidecar_md = dir.join("note.md");
@@ -366,10 +381,15 @@ pub async fn save_prepared_note_markdown(
 }
 
 #[tauri::command]
-pub async fn read_prepared_note_markdown(
+pub async fn save_prepared_note_markdown(
     state: State<'_, AppState>,
     note_id: String,
-) -> Result<String, AppError> {
+    markdown: String,
+) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_cmd::save_prepared_note_markdown_lan_core(&state, note_id, markdown).await
+}
+
+pub(crate) async fn read_prepared_note_markdown_lan_core(state: &AppState, note_id: String) -> Result<String, AppError> {
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     let sidecar_md = dir.join("note.md");
     if sidecar_md.is_file() {
@@ -395,12 +415,14 @@ pub async fn read_prepared_note_markdown(
 }
 
 #[tauri::command]
-pub async fn render_prepared_note_preview(
+pub async fn read_prepared_note_markdown(
     state: State<'_, AppState>,
     note_id: String,
-    page: Option<u32>,
-    scale: Option<f32>,
 ) -> Result<String, AppError> {
+    crate::commands::prepare_notes_cmd::read_prepared_note_markdown_lan_core(&state, note_id).await
+}
+
+pub(crate) async fn render_prepared_note_preview_lan_core(state: &AppState, note_id: String, page: Option<u32>, scale: Option<f32>) -> Result<String, AppError> {
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     let doc_path = dir.join("note.docx");
     let page_num = page.unwrap_or(1).max(1);
@@ -414,10 +436,16 @@ pub async fn render_prepared_note_preview(
 }
 
 #[tauri::command]
-pub async fn delete_prepared_note(
+pub async fn render_prepared_note_preview(
     state: State<'_, AppState>,
     note_id: String,
-) -> Result<(), AppError> {
+    page: Option<u32>,
+    scale: Option<f32>,
+) -> Result<String, AppError> {
+    crate::commands::prepare_notes_cmd::render_prepared_note_preview_lan_core(&state, note_id, page, scale).await
+}
+
+pub(crate) async fn delete_prepared_note_lan_core(state: &AppState, note_id: String) -> Result<(), AppError> {
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     state.with_pool(|pool| {
         let _ = delete_by_id(pool, Table::PreparedNotes, &note_id)?;
@@ -432,6 +460,14 @@ pub async fn delete_prepared_note(
         let _ = std::fs::remove_dir_all(&dir);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_prepared_note(
+    state: State<'_, AppState>,
+    note_id: String,
+) -> Result<(), AppError> {
+    crate::commands::prepare_notes_cmd::delete_prepared_note_lan_core(&state, note_id).await
 }
 
 #[tauri::command]
@@ -553,13 +589,7 @@ pub async fn export_prepared_note(
     }))
 }
 
-#[tauri::command]
-pub async fn execute_note_commands(
-    state: State<'_, AppState>,
-    note_id: String,
-    commands: Vec<Value>,
-    author: Option<String>,
-) -> Result<Value, AppError> {
+pub(crate) async fn execute_note_commands_lan_core(state: &AppState, note_id: String, commands: Vec<Value>, author: Option<String>) -> Result<Value, AppError> {
     let dir = note_dir_safe(&state.vault_root, &note_id)?;
     let doc_path = dir.join("note.docx");
     let dp_clone = doc_path.clone();
@@ -592,10 +622,24 @@ pub async fn execute_note_commands(
 }
 
 #[tauri::command]
-pub async fn list_note_engine_commands(filter: Option<String>) -> Result<Value, AppError> {
+pub async fn execute_note_commands(
+    state: State<'_, AppState>,
+    note_id: String,
+    commands: Vec<Value>,
+    author: Option<String>,
+) -> Result<Value, AppError> {
+    crate::commands::prepare_notes_cmd::execute_note_commands_lan_core(&state, note_id, commands, author).await
+}
+
+pub(crate) async fn list_note_engine_commands_lan_core(filter: Option<String>) -> Result<Value, AppError> {
     tokio::task::spawn_blocking(move || list_commands_json(filter.as_deref()))
         .await
         .map_err(|e| AppError::ExternalTool(format!("List note commands failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn list_note_engine_commands(filter: Option<String>) -> Result<Value, AppError> {
+    crate::commands::prepare_notes_cmd::list_note_engine_commands_lan_core(filter).await
 }
 
 #[tauri::command]
@@ -627,13 +671,7 @@ pub async fn get_notes_mcp_config(state: State<'_, AppState>) -> Result<Value, A
 // Cross-Module Classroom Bridges
 // ============================================================================
 
-#[tauri::command]
-pub async fn draft_note_from_ncert_chapter(
-    state: State<'_, AppState>,
-    book_id: String,
-    chapter_id: String,
-    language_code: String,
-) -> Result<PreparedNoteRecord, AppError> {
+pub(crate) async fn draft_note_from_ncert_chapter_lan_core(state: &AppState, book_id: String, chapter_id: String, language_code: String) -> Result<PreparedNoteRecord, AppError> {
     let book: JsonDocument<NcertBookPayload> = state.with_pool(|pool| {
         get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))
@@ -668,11 +706,16 @@ pub async fn draft_note_from_ncert_chapter(
 }
 
 #[tauri::command]
-pub async fn draft_note_from_study_plan(
+pub async fn draft_note_from_ncert_chapter(
     state: State<'_, AppState>,
-    study_plan_id: String,
+    book_id: String,
+    chapter_id: String,
     language_code: String,
 ) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_cmd::draft_note_from_ncert_chapter_lan_core(&state, book_id, chapter_id, language_code).await
+}
+
+pub(crate) async fn draft_note_from_study_plan_lan_core(state: &AppState, study_plan_id: String, language_code: String) -> Result<PreparedNoteRecord, AppError> {
     let plan: JsonDocument<StudyPlanPayload> = state.with_pool(|pool| {
         get_json(pool, Table::StudyPlans, &study_plan_id)?
             .ok_or_else(|| AppError::NotFound("Study plan not found".into()))
@@ -695,11 +738,15 @@ pub async fn draft_note_from_study_plan(
 }
 
 #[tauri::command]
-pub async fn send_note_to_slideshow(
+pub async fn draft_note_from_study_plan(
     state: State<'_, AppState>,
-    note_id: String,
-    theme_id: Option<String>,
-) -> Result<String, AppError> {
+    study_plan_id: String,
+    language_code: String,
+) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_cmd::draft_note_from_study_plan_lan_core(&state, study_plan_id, language_code).await
+}
+
+pub(crate) async fn send_note_to_slideshow_lan_core(state: &AppState, note_id: String, theme_id: Option<String>) -> Result<String, AppError> {
     let note_doc: JsonDocument<PreparedNotePayload> = state.with_pool(|pool| {
         get_json(pool, Table::PreparedNotes, &note_id)?
             .ok_or_else(|| AppError::NotFound("Prepared note not found".into()))
@@ -747,4 +794,13 @@ pub async fn send_note_to_slideshow(
         upsert_json(pool, Table::Presentations, &deck_id, 1, &deck_payload)
     })?;
     Ok(deck_id)
+}
+
+#[tauri::command]
+pub async fn send_note_to_slideshow(
+    state: State<'_, AppState>,
+    note_id: String,
+    theme_id: Option<String>,
+) -> Result<String, AppError> {
+    crate::commands::prepare_notes_cmd::send_note_to_slideshow_lan_core(&state, note_id, theme_id).await
 }

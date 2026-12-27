@@ -16,16 +16,21 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  KeyRound,
+  UserCheck,
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { useAppStore } from "@/store/appStore";
 import { SUPPORTED_LANGUAGES } from "@/i18n/languages";
+import { getInitials, isAdminRole, ROLE_META } from "@/lib/rbac";
 import { tauriApi, isTauriRuntime } from "@/lib/tauriApi";
 import type { AiSettings, AuditEntry } from "@/lib/types";
 import type { MirageRuntimeStatus } from "@/components/pdf/mirageTypes";
 import { RbacAndRolloverPanel } from "./RbacAndRolloverPanel";
 import { BackupAndDpdpPanel } from "./BackupAndDpdpPanel";
+import { SchoolLanHostPanel } from "./SchoolLanHostPanel";
+import { CloudflareEdgePanel } from "./CloudflareEdgePanel";
 
 interface SchoolProfile {
   schoolName: string;
@@ -35,15 +40,41 @@ interface SchoolProfile {
 }
 
 export const SettingsView: React.FC = () => {
-  const { theme, toggleTheme, language, setLanguage, setVaultUnlocked } = useAppStore();
+  const {
+    theme,
+    toggleTheme,
+    language,
+    setLanguage,
+    setVaultUnlocked,
+    activeSession,
+    setActiveSession,
+    organizationProfile,
+    setOrganizationProfile,
+    requireProfileLoginOnLaunch,
+    setRequireProfileLoginOnLaunch,
+    transportMode,
+    disconnectLanClient,
+  } = useAppStore();
+  const isLanClient = transportMode !== "local_tauri";
+  const isAdmin = isAdminRole(activeSession) && !isLanClient;
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
+  const [currentPin, setCurrentPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmNewPin, setConfirmNewPin] = useState("");
+  const [pinMsg, setPinMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [reqLoginDraft, setReqLoginDraft] = useState(requireProfileLoginOnLaunch);
+
+  useEffect(() => {
+    setReqLoginDraft(requireProfileLoginOnLaunch);
+  }, [requireProfileLoginOnLaunch]);
 
   const [profile, setProfile] = useState<SchoolProfile>({
-    schoolName: "MCraft Demo Vidyalaya",
-    boardCode: "CBSE",
-    academicCalendar: "april_march",
-    attendanceThreshold: 75,
+    schoolName: organizationProfile?.school_name ?? "MCraft Demo Vidyalaya",
+    boardCode: organizationProfile?.board_code ?? "CBSE",
+    academicCalendar:
+      organizationProfile?.academic_calendar === "june_april" ? "june_april" : "april_march",
+    attendanceThreshold: organizationProfile?.attendance_threshold ?? 75,
   });
 
   const [aiSettings, setAiSettings] = useState<AiSettings>({
@@ -81,20 +112,23 @@ export const SettingsView: React.FC = () => {
   }, []);
 
   const hydrate = useCallback(async () => {
+    if (!isAdmin) return;
     const [prof, ai, logs] = await Promise.all([
       tauriApi.getAppSetting<SchoolProfile>("school_profile"),
       tauriApi.getAiSettings(),
-      tauriApi.getAuditLogs(15),
+      tauriApi.getAuditLogs(15).catch(() => []),
     ]);
-    if (prof) setProfile(prof);
+    if (prof) setProfile((prev) => ({ ...prev, ...prof }));
     if (ai) setAiSettings(ai);
     setAuditLogs(logs);
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     hydrate();
-    refreshMirageStatus();
-  }, [hydrate, refreshMirageStatus]);
+    if (isAdmin) {
+      refreshMirageStatus();
+    }
+  }, [hydrate, refreshMirageStatus, isAdmin]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -175,15 +209,55 @@ export const SettingsView: React.FC = () => {
   const handleSaveAll = async () => {
     setSaveStatus("saving");
     try {
-      await Promise.all([
-        tauriApi.setAppSetting("school_profile", profile),
+      const nextOrg = {
+        school_name: profile.schoolName.trim() || "MCraft School",
+        institution_type: organizationProfile?.institution_type ?? "school_k12",
+        board_code: profile.boardCode || organizationProfile?.board_code || "CBSE",
+        region_code: organizationProfile?.region_code ?? "CENTRAL",
+        academic_calendar: profile.academicCalendar,
+        academic_year: organizationProfile?.academic_year ?? "2026-2027",
+        attendance_threshold: Number(profile.attendanceThreshold) || 75,
+        udise_code: organizationProfile?.udise_code ?? null,
+        affiliation_no: organizationProfile?.affiliation_no ?? null,
+        city: organizationProfile?.city ?? null,
+      };
+      const [savedOrg] = await Promise.all([
+        tauriApi.updateOrganizationProfile(nextOrg, reqLoginDraft),
         tauriApi.setAppSetting("ui_preferences", { theme, language }),
         tauriApi.updateAiSettings(aiSettings),
       ]);
+      setOrganizationProfile(savedOrg);
+      setRequireProfileLoginOnLaunch(reqLoginDraft);
       setSaveStatus("saved");
       setLastSavedAt(new Date());
     } catch {
       setSaveStatus("error");
+    }
+  };
+
+  const handleUpdateMyPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinMsg(null);
+    if (!/^\d{4,6}$/.test(newPin)) {
+      setPinMsg({ kind: "err", text: "New PIN must be 4 to 6 numeric digits." });
+      return;
+    }
+    if (newPin !== confirmNewPin) {
+      setPinMsg({ kind: "err", text: "New PIN confirmation does not match." });
+      return;
+    }
+    try {
+      const updated = await tauriApi.updateMyPin(currentPin, newPin);
+      setActiveSession(updated);
+      setCurrentPin("");
+      setNewPin("");
+      setConfirmNewPin("");
+      setPinMsg({ kind: "ok", text: "Your PIN has been updated." });
+    } catch (err) {
+      setPinMsg({
+        kind: "err",
+        text: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 
@@ -197,6 +271,204 @@ export const SettingsView: React.FC = () => {
     toggleTheme();
     await tauriApi.setAppSetting("ui_preferences", { theme: nextTheme, language });
   };
+
+  if (!isAdmin && activeSession) {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-base font-semibold tracking-tight">My Preferences &amp; Security</h1>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Personal display settings, language, and profile PIN
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                if (isLanClient) {
+                  if (transportMode === "lan_desktop_client") {
+                    await tauriApi.lanClientLogout().catch(() => {});
+                  } else {
+                    await tauriApi.browserLanLogout().catch(() => {});
+                  }
+                  disconnectLanClient();
+                  return;
+                }
+                await tauriApi.signOutProfile().catch(() => {});
+                setActiveSession(null);
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" />{" "}
+              {isLanClient ? "Disconnect" : "Switch Profile"}
+            </button>
+            {!isLanClient && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await tauriApi.lockVault().catch(() => {});
+                  setActiveSession(null);
+                  setVaultUnlocked(false);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              >
+                <Lock className="h-3.5 w-3.5" /> Lock Vault
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <SurfaceCard className="space-y-3 p-4 text-xs">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent-primary)] text-sm font-bold text-[var(--text-on-accent)]">
+                {getInitials(activeSession.display_name)}
+              </div>
+              <div>
+                <div className="text-sm font-semibold">{activeSession.display_name}</div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {activeSession.designation || ROLE_META[activeSession.role]?.label}
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-subtle)] pt-3">
+              <div>
+                <div className="text-[10px] uppercase text-[var(--text-muted)]">Role Tier</div>
+                <div className="mt-0.5 font-semibold">
+                  {ROLE_META[activeSession.role]?.label ?? activeSession.role}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-[var(--text-muted)]">Organization</div>
+                <div className="mt-0.5 font-semibold">
+                  {organizationProfile?.school_name ?? "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-[var(--text-muted)]">Assigned Classes</div>
+                <div className="mt-0.5 font-medium">
+                  {activeSession.assigned_class_ids.length > 0
+                    ? `${activeSession.assigned_class_ids.length} assigned`
+                    : "All assigned"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-[var(--text-muted)]">Subjects</div>
+                <div className="mt-0.5 font-medium">
+                  {activeSession.assigned_subjects.length > 0
+                    ? activeSession.assigned_subjects.join(", ")
+                    : "General"}
+                </div>
+              </div>
+            </div>
+          </SurfaceCard>
+
+          <SurfaceCard className="space-y-3.5 p-4">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Globe className="h-4 w-4 text-[var(--accent-primary)]" />
+              Appearance &amp; Language
+            </div>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[var(--text-secondary)]">Theme</span>
+              <button
+                type="button"
+                onClick={handleThemeToggle}
+                className="inline-flex h-8 items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              >
+                {theme === "light" ? (
+                  <>
+                    <Sun className="h-3.5 w-3.5" /> Daylight Paper
+                  </>
+                ) : (
+                  <>
+                    <Moon className="h-3.5 w-3.5" /> Chalkboard Slate
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="space-y-1 text-xs">
+              <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Interface Language
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {SUPPORTED_LANGUAGES.slice(0, 8).map((l) => (
+                  <button
+                    key={l.code}
+                    type="button"
+                    onClick={() => handleLanguageChange(l.code)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                      language === l.code
+                        ? "border-[var(--accent-primary)] bg-[var(--bg-active)] text-[var(--accent-primary)]"
+                        : "border-[var(--border-default)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    {l.nativeName}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </SurfaceCard>
+
+          <SurfaceCard className="space-y-3 p-4 lg:col-span-2">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <KeyRound className="h-4 w-4 text-[var(--accent-primary)]" />
+              Change My PIN
+            </div>
+            {pinMsg && (
+              <div
+                className={`rounded-[var(--radius-sm)] px-3 py-2 text-xs ${
+                  pinMsg.kind === "ok"
+                    ? "bg-[var(--status-success-bg)] text-[var(--status-success)]"
+                    : "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                }`}
+              >
+                {pinMsg.text}
+              </div>
+            )}
+            <form
+              onSubmit={handleUpdateMyPin}
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-4 sm:items-end"
+            >
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={currentPin}
+                onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="Current PIN"
+                className="h-9 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs"
+              />
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="New PIN (4–6 digits)"
+                className="h-9 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs"
+              />
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={confirmNewPin}
+                onChange={(e) => setConfirmNewPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="Confirm new PIN"
+                className="h-9 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs"
+              />
+              <button
+                type="submit"
+                className="h-9 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)]"
+              >
+                Update PIN
+              </button>
+            </form>
+          </SurfaceCard>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -272,7 +544,7 @@ export const SettingsView: React.FC = () => {
                       <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
                       <div
                         role="listbox"
-                        className="absolute start-0 z-30 mt-1.5 w-full min-w-[210px] rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg"
+                        className="absolute start-0 z-30 mt-1.5 w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg sm:min-w-[210px]"
                       >
                         {(
                           [
@@ -326,6 +598,18 @@ export const SettingsView: React.FC = () => {
               </label>
             </div>
           </div>
+
+          <label className="flex items-center gap-2 pt-1 text-xs text-[var(--text-secondary)]">
+            <input
+              type="checkbox"
+              checked={reqLoginDraft}
+              onChange={(e) => {
+                setReqLoginDraft(e.target.checked);
+                setSaveStatus("unsaved");
+              }}
+            />
+            Require profile PIN sign-in on launch
+          </label>
 
           <div className="flex flex-wrap gap-2 pt-1">
             <button
@@ -664,6 +948,14 @@ export const SettingsView: React.FC = () => {
             )}
           </div>
         </SurfaceCard>
+
+        <div className="lg:col-span-2">
+          <SchoolLanHostPanel />
+        </div>
+
+        <div className="lg:col-span-2">
+          <CloudflareEdgePanel />
+        </div>
 
         <div className="lg:col-span-2">
           <RbacAndRolloverPanel />

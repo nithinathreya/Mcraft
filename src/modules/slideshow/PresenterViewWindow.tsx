@@ -13,6 +13,7 @@ import {
   Square,
 } from "lucide-react";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { useAppStore } from "@/store/appStore";
 import { SlideStageRenderer } from "./SlideStageRenderer";
 import {
   flattenIrSlides,
@@ -40,8 +41,10 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
   const [showGrid, setShowGrid] = useState(false);
   const [notesFontSize, setNotesFontSize] = useState(14);
   const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
+  const notesRevision = useAppStore((s) => s.lanSyncRevisions.notes ?? 0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const flatSlides = flattenIrSlides(ir);
   const curEntry = flatSlides[slideIdx];
@@ -65,7 +68,7 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
       .slideIrLoad(deckId)
       .then((res) => setIr((res as unknown as SlideIrEnvelope).ir))
       .catch(() => {});
-  }, [deckId]);
+  }, [deckId, notesRevision]);
 
   useEffect(() => {
     clearInk();
@@ -171,10 +174,12 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
   };
 
   return (
-    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-2.5 text-xs">
-        <div className="flex items-center gap-3">
-          <span className="font-semibold text-sky-400">MCraft Presenter View</span>
+    <div className="flex h-[100dvh] flex-col bg-slate-950 text-slate-100 pb-[var(--safe-bottom)] pt-[var(--safe-top)]">
+      <header className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar border-b border-slate-800 px-3 py-2 text-xs sm:px-5 sm:py-2.5">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <span className="whitespace-nowrap font-semibold text-sky-400">
+            <span className="hidden sm:inline">MCraft </span>Presenter
+          </span>
           <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 font-mono">
             <Clock className="h-3.5 w-3.5" /> {formatTime(elapsedSec)}
           </span>
@@ -187,7 +192,7 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setTool((t) => (t === "pen" ? "none" : "pen"))}
@@ -275,11 +280,11 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
           ))}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-5 lg:grid-cols-12">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 sm:gap-4 sm:p-5 lg:grid-cols-12 lg:overflow-hidden">
           <div className="flex min-h-0 flex-col lg:col-span-8">
             <div
-              className="relative flex-1 overflow-hidden rounded-lg border border-slate-700 bg-black p-2"
-              onMouseMove={(e) => {
+              className="relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-slate-700 bg-black p-1.5 sm:p-2"
+              onPointerMove={(e) => {
                 if (tool === "laser") {
                   const r = e.currentTarget.getBoundingClientRect();
                   setLaserPos({
@@ -288,7 +293,32 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
                   });
                 }
               }}
-              onMouseLeave={() => setLaserPos(null)}
+              onPointerLeave={() => setLaserPos(null)}
+              onTouchStart={(e) => {
+                if (tool === "pen" || tool === "laser") return;
+                const t = e.touches[0];
+                if (t) swipeStartRef.current = { x: t.clientX, y: t.clientY };
+              }}
+              onTouchEnd={(e) => {
+                if (tool === "pen" || tool === "laser" || !swipeStartRef.current) return;
+                const t = e.changedTouches[0];
+                if (!t) return;
+                const dx = t.clientX - swipeStartRef.current.x;
+                const dy = t.clientY - swipeStartRef.current.y;
+                swipeStartRef.current = null;
+                if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                  if (dx < 0) {
+                    const maxF = getMaxFragmentStep(curEntry?.slide);
+                    if (fragmentStep < maxF) navigate(slideIdx, blackout, fragmentStep + 1);
+                    else navigate(Math.min(flatSlides.length - 1, slideIdx + 1), blackout, 0);
+                  } else if (fragmentStep > 0) {
+                    navigate(slideIdx, blackout, fragmentStep - 1);
+                  } else {
+                    const prevIdx = Math.max(0, slideIdx - 1);
+                    navigate(prevIdx, blackout, getMaxFragmentStep(flatSlides[prevIdx]?.slide));
+                  }
+                }
+              }}
             >
               <SlideStageRenderer
                 deckId={deckId}
@@ -303,10 +333,11 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
                 width={1280}
                 height={720}
                 className={`absolute inset-0 h-full w-full ${
-                  tool === "pen" ? "pointer-events-auto cursor-crosshair" : "pointer-events-none"
+                  tool === "pen" ? "pointer-events-auto touch-none cursor-crosshair" : "pointer-events-none"
                 }`}
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   if (tool !== "pen") return;
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
                   drawingRef.current = true;
                   const c = canvasRef.current;
                   if (!c) return;
@@ -319,7 +350,7 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
                   ctx.beginPath();
                   ctx.moveTo(((e.clientX - r.left) / r.width) * c.width, ((e.clientY - r.top) / r.height) * c.height);
                 }}
-                onMouseMove={(e) => {
+                onPointerMove={(e) => {
                   if (!drawingRef.current || tool !== "pen") return;
                   const c = canvasRef.current;
                   if (!c) return;
@@ -329,10 +360,10 @@ export const PresenterViewWindow: React.FC<PresenterViewWindowProps> = ({
                   ctx.lineTo(((e.clientX - r.left) / r.width) * c.width, ((e.clientY - r.top) / r.height) * c.height);
                   ctx.stroke();
                 }}
-                onMouseUp={() => {
+                onPointerUp={() => {
                   drawingRef.current = false;
                 }}
-                onMouseLeave={() => {
+                onPointerCancel={() => {
                   drawingRef.current = false;
                 }}
               />

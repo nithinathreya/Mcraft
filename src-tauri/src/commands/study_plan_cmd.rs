@@ -65,14 +65,24 @@ pub fn export_study_plan_pdf(
     })
 }
 
+pub(crate) async fn check_grammar_lan_core(text: String, language_code: String) -> Result<Vec<GrammarDiagnostic>, AppError> {
+    tokio::task::spawn_blocking(move || check_text_grammar(&text, &language_code))
+        .await
+        .map_err(|e| AppError::Validation(format!("Grammar task failed: {e}")))?
+}
+
 #[tauri::command]
 pub async fn check_grammar(
     text: String,
     language_code: String,
 ) -> Result<Vec<GrammarDiagnostic>, AppError> {
-    tokio::task::spawn_blocking(move || check_text_grammar(&text, &language_code))
+    crate::commands::study_plan_cmd::check_grammar_lan_core(text, language_code).await
+}
+
+pub(crate) async fn analyze_writing_lan_core(text: String, language_code: String) -> Result<WritingAnalysisReport, AppError> {
+    tokio::task::spawn_blocking(move || analyze_writing_full(&text, &language_code))
         .await
-        .map_err(|e| AppError::Validation(format!("Grammar task failed: {e}")))?
+        .map_err(|e| AppError::Validation(format!("Writing analysis task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -80,13 +90,10 @@ pub async fn analyze_writing(
     text: String,
     language_code: String,
 ) -> Result<WritingAnalysisReport, AppError> {
-    tokio::task::spawn_blocking(move || analyze_writing_full(&text, &language_code))
-        .await
-        .map_err(|e| AppError::Validation(format!("Writing analysis task failed: {e}")))?
+    crate::commands::study_plan_cmd::analyze_writing_lan_core(text, language_code).await
 }
 
-#[tauri::command]
-pub fn list_grammar_providers() -> Vec<serde_json::Value> {
+pub(crate) fn list_grammar_providers_lan_core() -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "id": "harper-offline",
@@ -107,4 +114,9 @@ pub fn list_grammar_providers() -> Vec<serde_json::Value> {
             "offline": true
         }),
     ]
+}
+
+#[tauri::command]
+pub fn list_grammar_providers() -> Vec<serde_json::Value> {
+    crate::commands::study_plan_cmd::list_grammar_providers_lan_core()
 }

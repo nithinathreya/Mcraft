@@ -50,14 +50,7 @@ pub fn list_scorm_packages(
     })
 }
 
-#[tauri::command]
-pub fn scorm_commit_cmi(
-    state: State<'_, AppState>,
-    student_id: Option<String>,
-    package_id: Option<String>,
-    course_id: Option<String>,
-    cmi_data: HashMap<String, String>,
-) -> Result<ScormCmiSummary, AppError> {
+pub(crate) fn scorm_commit_cmi_lan_core(state: &AppState, student_id: Option<String>, package_id: Option<String>, course_id: Option<String>, cmi_data: HashMap<String, String>) -> Result<ScormCmiSummary, AppError> {
     let summary = normalize_scorm_cmi(&cmi_data);
     if let (Some(sid), Some(pid)) = (
         student_id.filter(|s| !s.trim().is_empty()),
@@ -108,11 +101,26 @@ pub fn scorm_commit_cmi(
 }
 
 #[tauri::command]
+pub fn scorm_commit_cmi(
+    state: State<'_, AppState>,
+    student_id: Option<String>,
+    package_id: Option<String>,
+    course_id: Option<String>,
+    cmi_data: HashMap<String, String>,
+) -> Result<ScormCmiSummary, AppError> {
+    crate::commands::moodle_m4_cmd::scorm_commit_cmi_lan_core(&state, student_id, package_id, course_id, cmi_data)
+}
+
+#[tauri::command]
 pub fn create_school_backup(
     state: State<'_, AppState>,
     output_path: String,
     passphrase: String,
 ) -> Result<BackupManifest, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageVault,
+    )?;
     if passphrase.trim().len() < 8 {
         return Err(AppError::Validation(
             "Backup passphrase must be at least 8 characters".into(),
@@ -125,15 +133,31 @@ pub fn create_school_backup(
 
 #[tauri::command]
 pub fn restore_school_backup(
+    state: State<'_, AppState>,
     backup_path: String,
     target_db_path: String,
     passphrase: String,
 ) -> Result<BackupManifest, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageVault,
+    )?;
     restore_encrypted_school_backup(
         Path::new(&backup_path),
         Path::new(&target_db_path),
         &passphrase,
     )
+}
+
+pub(crate) fn export_open_badge_v3_lan_core(badge_name: String, badge_description: String, recipient_display: String, issuer_school_name: String) -> Result<Value, AppError> {
+    let id = Uuid::new_v4().to_string();
+    Ok(build_open_badge_v3_assertion(
+        &id,
+        &badge_name,
+        &badge_description,
+        &recipient_display,
+        &issuer_school_name,
+    ))
 }
 
 #[tauri::command]
@@ -143,14 +167,7 @@ pub fn export_open_badge_v3(
     recipient_display: String,
     issuer_school_name: String,
 ) -> Result<Value, AppError> {
-    let id = Uuid::new_v4().to_string();
-    Ok(build_open_badge_v3_assertion(
-        &id,
-        &badge_name,
-        &badge_description,
-        &recipient_display,
-        &issuer_school_name,
-    ))
+    crate::commands::moodle_m4_cmd::export_open_badge_v3_lan_core(badge_name, badge_description, recipient_display, issuer_school_name)
 }
 
 /// Validates a caller-supplied export path against traversal and protected OS directories.
@@ -224,6 +241,10 @@ pub fn dpdp_export_student_data(
     student_id: String,
     output_path: Option<String>,
 ) -> Result<Value, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::DpdpManage,
+    )?;
     let dossier = state.with_pool(|pool| build_dpdp_student_export(pool, &student_id))?;
     if let Some(path) = output_path.filter(|s| !s.trim().is_empty()) {
         let out = validate_export_path(&path)?;
@@ -238,15 +259,14 @@ pub fn dpdp_erase_student_data(
     student_id: String,
     reason: String,
 ) -> Result<(), AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::DpdpManage,
+    )?;
     state.with_pool(|pool| dpdp_anonymize_student_pii(pool, &student_id, &reason))
 }
 
-#[tauri::command]
-pub fn upsert_intervention_log(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    mut payload: InterventionLogPayload,
-) -> Result<JsonDocument<InterventionLogPayload>, AppError> {
+pub(crate) fn upsert_intervention_log_lan_core(state: &AppState, id: Option<String>, mut payload: InterventionLogPayload) -> Result<JsonDocument<InterventionLogPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     if payload.logged_at.is_empty() {
         payload.logged_at = chrono::Utc::now().to_rfc3339();
@@ -256,6 +276,15 @@ pub fn upsert_intervention_log(
         get_json(pool, Table::InterventionLogs, &doc_id)?
             .ok_or_else(|| AppError::NotFound("Intervention log not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn upsert_intervention_log(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: InterventionLogPayload,
+) -> Result<JsonDocument<InterventionLogPayload>, AppError> {
+    crate::commands::moodle_m4_cmd::upsert_intervention_log_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -273,11 +302,15 @@ pub fn list_intervention_logs(
     })
 }
 
+pub(crate) async fn ollama_generate_local_lan_core(req: OllamaGenerateRequest) -> Result<OllamaGenerateResponse, AppError> {
+    call_ollama_local(&req).await
+}
+
 #[tauri::command]
 pub async fn ollama_generate_local(
     req: OllamaGenerateRequest,
 ) -> Result<OllamaGenerateResponse, AppError> {
-    call_ollama_local(&req).await
+    crate::commands::moodle_m4_cmd::ollama_generate_local_lan_core(req).await
 }
 
 #[tauri::command]

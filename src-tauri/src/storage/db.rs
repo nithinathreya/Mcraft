@@ -53,8 +53,8 @@ pub fn init_pool(db_path: &Path, key_hex: String) -> Result<DbPool, AppError> {
     }
     let manager = SqliteConnectionManager::file(db_path);
     let pool = Pool::builder()
-        .max_size(4)
-        .min_idle(Some(1))
+        .max_size(16)
+        .min_idle(Some(2))
         .connection_customizer(Box::new(SqlCipherCustomizer {
             key_hex,
             key_verified: Arc::new(AtomicBool::new(false)),

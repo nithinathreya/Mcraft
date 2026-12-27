@@ -128,7 +128,7 @@ export const WeightedGradebookTab: React.FC<WeightedGradebookTabProps> = ({
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
               <tr className="border-b border-[var(--border-default)] text-[11px] font-medium text-[var(--text-muted)]">
-                <th className="px-4 py-2.5">Roll</th>
+                <th className="sticky-col px-4 py-2.5">Roll</th>
                 <th className="px-4 py-2.5">Student</th>
                 {matrix.categories.map((cat) => (
                   <th key={cat.category_code} className="px-3 py-2.5 text-right">

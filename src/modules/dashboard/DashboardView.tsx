@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { useAppStore, type ModuleId } from "@/store/appStore";
+import { canAccessModule, filterClassesForSession, isCoordinatorRole, isTeacherView } from "@/lib/rbac";
 import { tauriApi } from "@/lib/tauriApi";
 import type { DashboardBootstrap } from "@/lib/types";
 
@@ -43,9 +44,18 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
   const { t } = useTranslation();
-  const { setActiveModule, activeClassId, setActiveClassId, setLanguage, toggleTheme } =
-    useAppStore();
+  const {
+    setActiveModule,
+    activeClassId,
+    setActiveClassId,
+    setLanguage,
+    toggleTheme,
+    activeSession,
+    organizationProfile,
+  } = useAppStore();
   const [classMenuOpen, setClassMenuOpen] = useState(false);
+  const teacherView = isTeacherView(activeSession);
+  const coordinatorView = isCoordinatorRole(activeSession);
 
   const [data, setData] = useState<DashboardBootstrap | null>(null);
   const [loading, setLoading] = useState(true);
@@ -96,14 +106,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
     hydrate();
   }, [hydrate]);
 
-  const classes = data?.classes ?? [];
+  const classes = filterClassesForSession(data?.classes ?? [], activeSession);
   const activeTimetableName = data?.active_timetable_name ?? null;
   const timetableStatus = data?.timetable_status ?? "draft";
   const draftSlotsCount = data?.scheduled_slots_count ?? 0;
   const publishedSlotsCount = data?.published_slots_count ?? 0;
   const displaySlotsCount = timetableStatus === "published" ? publishedSlotsCount : draftSlotsCount;
   const todayDay = data?.today_day ?? new Date().toLocaleDateString("en-US", { weekday: "short" });
-  const todaySlots = data?.today_slots ?? [];
+  const rawTodaySlots = data?.today_slots ?? [];
+  const todaySlots = teacherView
+    ? rawTodaySlots.filter((s) => {
+        if (
+          activeSession?.display_name &&
+          (s.teacher_name ?? "").toLowerCase().includes(activeSession.display_name.toLowerCase())
+        ) {
+          return true;
+        }
+        return activeSession?.assigned_class_ids.length
+          ? activeSession.assigned_class_ids.includes(s.class_id)
+          : true;
+      })
+    : rawTodaySlots;
   const pendingOcrCount = data?.pending_ocr_count ?? 0;
   const studentsCount = data?.students_count ?? 0;
   const teachersCount = data?.teachers_count ?? 0;
@@ -122,7 +145,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
     day: "numeric",
   });
 
-  const quickLaunch: { id: ModuleId; label: string; hint: string; icon: React.ReactNode }[] = [
+  const allQuickLaunch: { id: ModuleId; label: string; hint: string; icon: React.ReactNode }[] = [
     {
       id: "prepare-notes",
       label: "Prepare Notes",
@@ -160,17 +183,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
       icon: <Network className="h-4 w-4 text-[var(--accent-primary)]" />,
     },
   ];
+  const quickLaunch = allQuickLaunch.filter(
+    (q) => !activeSession || canAccessModule(activeSession, q.id)
+  );
 
   return (
     <div className="space-y-4">
       {/* Compact Header Card */}
       <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold tracking-tight">
-            {getGreeting()} • {t("nav.dashboard")}
-          </h1>
+          <div className="flex items-center gap-2">
+            <h1 className="truncate text-base font-semibold tracking-tight">
+              {activeSession
+                ? `${getGreeting()}, ${activeSession.display_name}`
+                : `${getGreeting()} • ${t("nav.dashboard")}`}
+            </h1>
+            {teacherView && (
+              <span className="shrink-0 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                Teacher View
+              </span>
+            )}
+          </div>
           <p className="truncate text-[11px] text-[var(--text-secondary)]">
-            {todayFormatted} • Offline Classroom Workspace
+            {todayFormatted}
+            {organizationProfile?.school_name ? ` • ${organizationProfile.school_name}` : " • Offline Classroom Workspace"}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -300,16 +336,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
 
         <SurfaceCard interactive onClick={() => setActiveModule("courses")} className="cursor-pointer p-4">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-            <span>Students Enrolled</span>
+            <span>{coordinatorView ? "Students Enrolled" : "My Classes"}</span>
             <Users className="h-4 w-4 text-[var(--accent-primary)]" />
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums">
-            {showSkeleton ? "—" : studentsCount}
+            {showSkeleton ? "—" : coordinatorView ? studentsCount : classes.length}
           </div>
           <div className="mt-1 text-xs text-[var(--text-secondary)]">
             {showSkeleton
               ? "Counting…"
-              : `${teachersCount} teacher(s) • ${roomsCount} room(s)`}
+              : coordinatorView
+              ? `${teachersCount} teacher(s) • ${roomsCount} room(s)`
+              : `${studentsCount} student(s) in active class`}
           </div>
         </SurfaceCard>
 

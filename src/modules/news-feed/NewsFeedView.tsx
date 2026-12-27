@@ -437,13 +437,13 @@ export const NewsFeedView: React.FC = () => {
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 placeholder="Feed name (State / District / School)…"
-                className="h-8 min-w-[180px] flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5"
+                className="h-8 w-full flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 sm:w-auto sm:min-w-[180px]"
               />
               <input
                 value={customUrl}
                 onChange={(e) => setCustomUrl(e.target.value)}
                 placeholder="https://…"
-                className="h-8 min-w-[180px] flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5"
+                className="h-8 w-full flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 sm:w-auto sm:min-w-[180px]"
               />
               <button
                 type="submit"

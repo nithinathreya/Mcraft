@@ -18,7 +18,8 @@ import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatus
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
 import { PdfAnnotationStudio } from "@/components/pdf/PdfAnnotationStudio";
 import { repairDisjointedIndicAndLatinText } from "@/components/pdf/indicLegacyDecoder";
-import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { uploadFileForLan } from "@/lib/lanFileTransfer";
+import { getTransportMode, isTauriRuntime, shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type {
   JsonDocument,
   NcertMarkup,
@@ -160,7 +161,7 @@ export const OcrGradingView: React.FC = () => {
     setPdfPage(1);
     setPdfError(null);
 
-    if (!activeSub || !isTauriRuntime()) return;
+    if (!activeSub || !shouldUseRemoteOrTauri()) return;
 
     (async () => {
       try {
@@ -208,8 +209,36 @@ export const OcrGradingView: React.FC = () => {
       return;
     }
     const stuId = uploadStudentId.trim() || "student_001";
-    if (!isTauriRuntime()) {
-      showNotice("Native PDF file upload requires the desktop app runtime.");
+    const mode = getTransportMode();
+    if (!isTauriRuntime() && mode !== "lan_browser_client") {
+      showNotice("PDF upload requires the MCraft desktop app or a connected School LAN session.");
+      return;
+    }
+    if (mode === "lan_browser_client") {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "application/pdf";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        setUploading(true);
+        try {
+          const uploaded = await uploadFileForLan(file);
+          const created = await tauriApi.uploadSubmissionPdf(
+            selectedExamId,
+            stuId,
+            uploaded.file_ref
+          );
+          setSubmissions((prev) => [created, ...prev]);
+          setActiveSubId(created.id);
+          showNotice("Uploaded student PDF to Host Vault over School LAN.");
+        } catch (err) {
+          showNotice(`Upload failed: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          setUploading(false);
+        }
+      };
+      input.click();
       return;
     }
     setUploading(true);
@@ -223,7 +252,9 @@ export const OcrGradingView: React.FC = () => {
         setUploading(false);
         return;
       }
-      const created = await tauriApi.uploadSubmissionPdf(selectedExamId, stuId, picked);
+      const sourceRef =
+        mode === "lan_desktop_client" ? (await uploadFileForLan(picked)).file_ref : picked;
+      const created = await tauriApi.uploadSubmissionPdf(selectedExamId, stuId, sourceRef);
       setSubmissions((prev) => [created, ...prev]);
       setActiveSubId(created.id);
       showNotice("Uploaded student PDF to encrypted Vault. Click 'Run OCR & Auto-Grade' to extract answers.");
@@ -295,7 +326,7 @@ export const OcrGradingView: React.FC = () => {
         activeSub.payload.answers,
         "tch_001"
       );
-      if (isTauriRuntime()) {
+      if (shouldUseRemoteOrTauri()) {
         saved = await tauriApi.transitionMarkingWorkflow(activeSub.id, stage, blindGrading);
       }
       setSubmissions((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
@@ -389,7 +420,7 @@ export const OcrGradingView: React.FC = () => {
           <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
             Upload Answer Sheet
           </span>
-          <div className="relative min-w-[200px] flex-1">
+          <div className="relative w-full flex-1 sm:w-auto sm:min-w-[200px]">
             <button
               type="button"
               aria-label="Select Exam"
@@ -413,7 +444,7 @@ export const OcrGradingView: React.FC = () => {
                 <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
                 <div
                   role="listbox"
-                  className="absolute start-0 z-30 mt-1 max-h-60 w-full min-w-[240px] overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg"
+                  className="absolute start-0 z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg sm:min-w-[240px]"
                 >
                   {exams.length === 0 && (
                     <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">No exams created</div>
@@ -467,11 +498,40 @@ export const OcrGradingView: React.FC = () => {
           <button
             onClick={handleUploadSubmissionPdf}
             disabled={uploading}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
+            className="touch-target inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
           >
             <Upload className="h-3.5 w-3.5" />
             {uploading ? "Uploading…" : "Upload Answer PDF"}
           </button>
+
+          <label className="touch-target inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] md:hidden">
+            <Upload className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span>Scan Sheet</span>
+            <input
+              type="file"
+              accept="image/*,application/pdf"
+              capture="environment"
+              className="sr-only"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file || !selectedExamId) return;
+                setUploading(true);
+                try {
+                  const uploaded = await uploadFileForLan(file);
+                  await tauriApi.uploadSubmissionPdf(
+                    selectedExamId,
+                    uploadStudentId || "student",
+                    uploaded.file_ref
+                  );
+                } catch {
+                  // Handled via existing UI state
+                } finally {
+                  setUploading(false);
+                }
+              }}
+            />
+          </label>
         </div>
 
         {activeSub && (

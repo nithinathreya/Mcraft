@@ -24,6 +24,9 @@ pub enum AppError {
     #[error("Vault is locked")]
     VaultLocked,
 
+    #[error("Access denied: {0}")]
+    Forbidden(String),
+
     #[error("External tool error: {0}")]
     ExternalTool(String),
 
@@ -56,6 +59,7 @@ impl Serialize for AppError {
             AppError::Validation(_) => "VALIDATION_ERROR",
             AppError::NotFound(_) => "NOT_FOUND",
             AppError::VaultLocked => "VAULT_LOCKED",
+            AppError::Forbidden(_) => "FORBIDDEN",
             AppError::ExternalTool(_) => "EXTERNAL_TOOL_ERROR",
             AppError::Network(_) => "NETWORK_ERROR",
         };

@@ -721,12 +721,7 @@ pub async fn get_dashboard_bootstrap(
 // Tauri v2 IPC Commands
 // ============================================================================
 
-#[tauri::command]
-pub fn upsert_course_module(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    mut payload: CourseModulePayload,
-) -> Result<JsonDocument<CourseModulePayload>, AppError> {
+pub(crate) fn upsert_course_module_lan_core(state: &AppState, id: Option<String>, mut payload: CourseModulePayload) -> Result<JsonDocument<CourseModulePayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         if let Some(cls) = get_json::<CourseClassPayload>(pool, Table::CoursesClasses, &payload.class_id)? {
@@ -736,6 +731,15 @@ pub fn upsert_course_module(
         get_json(pool, Table::CourseModules, &doc_id)?
             .ok_or_else(|| AppError::NotFound("Course module not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn upsert_course_module(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: CourseModulePayload,
+) -> Result<JsonDocument<CourseModulePayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_course_module_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -754,11 +758,7 @@ pub fn list_course_modules(
     })
 }
 
-#[tauri::command]
-pub fn reorder_course_modules(
-    state: State<'_, AppState>,
-    ordered_ids: Vec<String>,
-) -> Result<(), AppError> {
+pub(crate) fn reorder_course_modules_lan_core(state: &AppState, ordered_ids: Vec<String>) -> Result<(), AppError> {
     state.with_pool(|pool| {
         for (idx, mid) in ordered_ids.iter().enumerate() {
             if let Some(mut doc) = get_json::<CourseModulePayload>(pool, Table::CourseModules, mid)? {
@@ -771,10 +771,14 @@ pub fn reorder_course_modules(
 }
 
 #[tauri::command]
-pub fn get_class_activities_overview(
+pub fn reorder_course_modules(
     state: State<'_, AppState>,
-    class_id: String,
-) -> Result<Vec<JsonDocument<CourseModulePayload>>, AppError> {
+    ordered_ids: Vec<String>,
+) -> Result<(), AppError> {
+    crate::commands::lms_v2_cmd::reorder_course_modules_lan_core(&state, ordered_ids)
+}
+
+pub(crate) fn get_class_activities_overview_lan_core(state: &AppState, class_id: String) -> Result<Vec<JsonDocument<CourseModulePayload>>, AppError> {
     state.with_pool(|pool| {
         let all: Vec<JsonDocument<CourseModulePayload>> = list_json(pool, Table::CourseModules)?;
         Ok(all
@@ -785,23 +789,28 @@ pub fn get_class_activities_overview(
 }
 
 #[tauri::command]
+pub fn get_class_activities_overview(
+    state: State<'_, AppState>,
+    class_id: String,
+) -> Result<Vec<JsonDocument<CourseModulePayload>>, AppError> {
+    crate::commands::lms_v2_cmd::get_class_activities_overview_lan_core(&state, class_id)
+}
+
+pub(crate) fn clone_class_template_lan_core(state: &AppState, source_class_id: String, new_academic_year: String) -> Result<JsonDocument<CourseClassPayload>, AppError> {
+    state.with_pool(|pool| clone_class_template_core(pool, &source_class_id, &new_academic_year))
+}
+
+#[tauri::command]
 pub fn clone_class_template(
     state: State<'_, AppState>,
     source_class_id: String,
     new_academic_year: String,
 ) -> Result<JsonDocument<CourseClassPayload>, AppError> {
-    state.with_pool(|pool| clone_class_template_core(pool, &source_class_id, &new_academic_year))
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::YearRollover,)?;
+    crate::commands::lms_v2_cmd::clone_class_template_lan_core(&state, source_class_id, new_academic_year)
 }
 
-#[tauri::command]
-pub fn generate_holistic_progress_card(
-    state: State<'_, AppState>,
-    class_id: String,
-    student_id: String,
-    academic_year: String,
-    term_code: String,
-    grading_scale: String,
-) -> Result<JsonDocument<HolisticProgressCardPayload>, AppError> {
+pub(crate) fn generate_holistic_progress_card_lan_core(state: &AppState, class_id: String, student_id: String, academic_year: String, term_code: String, grading_scale: String) -> Result<JsonDocument<HolisticProgressCardPayload>, AppError> {
     state.with_pool(|pool| {
         let entries: Vec<JsonDocument<GradebookEntryPayload>> =
             list_json(pool, Table::GradebookEntries)?;
@@ -879,11 +888,18 @@ pub fn generate_holistic_progress_card(
 }
 
 #[tauri::command]
-pub fn upsert_holistic_progress_card(
+pub fn generate_holistic_progress_card(
     state: State<'_, AppState>,
-    id: Option<String>,
-    mut payload: HolisticProgressCardPayload,
+    class_id: String,
+    student_id: String,
+    academic_year: String,
+    term_code: String,
+    grading_scale: String,
 ) -> Result<JsonDocument<HolisticProgressCardPayload>, AppError> {
+    crate::commands::lms_v2_cmd::generate_holistic_progress_card_lan_core(&state, class_id, student_id, academic_year, term_code, grading_scale)
+}
+
+pub(crate) fn upsert_holistic_progress_card_lan_core(state: &AppState, id: Option<String>, mut payload: HolisticProgressCardPayload) -> Result<JsonDocument<HolisticProgressCardPayload>, AppError> {
     let mut pct_sum = 0.0;
     for s in &mut payload.scholastic_subjects {
         let total = s.theory_score + s.practical_ia_score;
@@ -923,6 +939,15 @@ pub fn upsert_holistic_progress_card(
         get_json(pool, Table::HolisticProgressCards, &doc_id)?
             .ok_or_else(|| AppError::NotFound("HPC not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn upsert_holistic_progress_card(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: HolisticProgressCardPayload,
+) -> Result<JsonDocument<HolisticProgressCardPayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_holistic_progress_card_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -989,13 +1014,7 @@ pub fn export_hpc_pdf(
     })
 }
 
-#[tauri::command]
-pub fn transition_marking_workflow(
-    state: State<'_, AppState>,
-    submission_id: String,
-    next_stage: String,
-    blind_grading_enabled: bool,
-) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+pub(crate) fn transition_marking_workflow_lan_core(state: &AppState, submission_id: String, next_stage: String, blind_grading_enabled: bool) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TestSubmissionPayload> =
             get_json(pool, Table::TestSubmissions, &submission_id)?
@@ -1022,10 +1041,24 @@ pub fn transition_marking_workflow(
 }
 
 #[tauri::command]
+pub fn transition_marking_workflow(
+    state: State<'_, AppState>,
+    submission_id: String,
+    next_stage: String,
+    blind_grading_enabled: bool,
+) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+    crate::commands::lms_v2_cmd::transition_marking_workflow_lan_core(&state, submission_id, next_stage, blind_grading_enabled)
+}
+
+#[tauri::command]
 pub fn bulk_release_grades(
     state: State<'_, AppState>,
     test_id: String,
 ) -> Result<usize, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::BulkReleaseGrades,
+    )?;
     state.with_pool(|pool| {
         let all: Vec<JsonDocument<TestSubmissionPayload>> =
             list_json(pool, Table::TestSubmissions)?;
@@ -1060,12 +1093,7 @@ pub fn bulk_release_grades(
     })
 }
 
-#[tauri::command]
-pub fn validate_exam_blueprint(
-    state: State<'_, AppState>,
-    test_id: String,
-    grade_level: i32,
-) -> Result<ExamBlueprintValidationReport, AppError> {
+pub(crate) fn validate_exam_blueprint_lan_core(state: &AppState, test_id: String, grade_level: i32) -> Result<ExamBlueprintValidationReport, AppError> {
     state.with_pool(|pool| {
         let test: JsonDocument<TestExamPayload> = get_json(pool, Table::TestsExams, &test_id)?
             .ok_or_else(|| AppError::NotFound("Test not found".into()))?;
@@ -1082,6 +1110,21 @@ pub fn validate_exam_blueprint(
 }
 
 #[tauri::command]
+pub fn validate_exam_blueprint(
+    state: State<'_, AppState>,
+    test_id: String,
+    grade_level: i32,
+) -> Result<ExamBlueprintValidationReport, AppError> {
+    crate::commands::lms_v2_cmd::validate_exam_blueprint_lan_core(&state, test_id, grade_level)
+}
+
+pub(crate) fn regrade_test_question_lan_core(state: &AppState, test_id: String, question_id: String, new_awarded_marks: f64, reason: String) -> Result<usize, AppError> {
+    state.with_pool(|pool| {
+        regrade_test_question_core(pool, &test_id, &question_id, new_awarded_marks, &reason)
+    })
+}
+
+#[tauri::command]
 pub fn regrade_test_question(
     state: State<'_, AppState>,
     test_id: String,
@@ -1089,16 +1132,10 @@ pub fn regrade_test_question(
     new_awarded_marks: f64,
     reason: String,
 ) -> Result<usize, AppError> {
-    state.with_pool(|pool| {
-        regrade_test_question_core(pool, &test_id, &question_id, new_awarded_marks, &reason)
-    })
+    crate::commands::lms_v2_cmd::regrade_test_question_lan_core(&state, test_id, question_id, new_awarded_marks, reason)
 }
 
-#[tauri::command]
-pub fn compute_test_item_analytics(
-    state: State<'_, AppState>,
-    test_id: String,
-) -> Result<Vec<QuestionItemAnalytics>, AppError> {
+pub(crate) fn compute_test_item_analytics_lan_core(state: &AppState, test_id: String) -> Result<Vec<QuestionItemAnalytics>, AppError> {
     state.with_pool(|pool| {
         let subs = list_json::<TestSubmissionPayload>(pool, Table::TestSubmissions)?
             .into_iter()
@@ -1136,17 +1173,29 @@ pub fn compute_test_item_analytics(
 }
 
 #[tauri::command]
-pub fn upsert_attendance_condonation(
+pub fn compute_test_item_analytics(
     state: State<'_, AppState>,
-    id: Option<String>,
-    payload: AttendanceCondonationPayload,
-) -> Result<JsonDocument<AttendanceCondonationPayload>, AppError> {
+    test_id: String,
+) -> Result<Vec<QuestionItemAnalytics>, AppError> {
+    crate::commands::lms_v2_cmd::compute_test_item_analytics_lan_core(&state, test_id)
+}
+
+pub(crate) fn upsert_attendance_condonation_lan_core(state: &AppState, id: Option<String>, payload: AttendanceCondonationPayload) -> Result<JsonDocument<AttendanceCondonationPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::AttendanceCondonations, &doc_id, 1, &payload)?;
         get_json(pool, Table::AttendanceCondonations, &doc_id)?
             .ok_or_else(|| AppError::NotFound("Condonation not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn upsert_attendance_condonation(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: AttendanceCondonationPayload,
+) -> Result<JsonDocument<AttendanceCondonationPayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_attendance_condonation_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -1161,18 +1210,22 @@ pub fn list_attendance_condonations(
     })
 }
 
-#[tauri::command]
-pub fn upsert_student_group(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    payload: StudentGroupPayload,
-) -> Result<JsonDocument<StudentGroupPayload>, AppError> {
+pub(crate) fn upsert_student_group_lan_core(state: &AppState, id: Option<String>, payload: StudentGroupPayload) -> Result<JsonDocument<StudentGroupPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::StudentGroups, &doc_id, 1, &payload)?;
         get_json(pool, Table::StudentGroups, &doc_id)?
             .ok_or_else(|| AppError::NotFound("Student group not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn upsert_student_group(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: StudentGroupPayload,
+) -> Result<JsonDocument<StudentGroupPayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_student_group_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -1186,20 +1239,19 @@ pub fn list_student_groups(
     })
 }
 
+pub(crate) fn get_at_risk_students_lan_core(state: &AppState, class_id: String) -> Result<Vec<AtRiskStudentReport>, AppError> {
+    state.with_pool(|pool| compute_at_risk_students_core(pool, &class_id))
+}
+
 #[tauri::command]
 pub fn get_at_risk_students(
     state: State<'_, AppState>,
     class_id: String,
 ) -> Result<Vec<AtRiskStudentReport>, AppError> {
-    state.with_pool(|pool| compute_at_risk_students_core(pool, &class_id))
+    crate::commands::lms_v2_cmd::get_at_risk_students_lan_core(&state, class_id)
 }
 
-#[tauri::command]
-pub fn upsert_competency_framework(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    payload: CompetencyFrameworkPayload,
-) -> Result<JsonDocument<CompetencyFrameworkPayload>, AppError> {
+pub(crate) fn upsert_competency_framework_lan_core(state: &AppState, id: Option<String>, payload: CompetencyFrameworkPayload) -> Result<JsonDocument<CompetencyFrameworkPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::CompetencyFrameworks, &doc_id, 1, &payload)?;
@@ -1209,17 +1261,22 @@ pub fn upsert_competency_framework(
 }
 
 #[tauri::command]
+pub fn upsert_competency_framework(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: CompetencyFrameworkPayload,
+) -> Result<JsonDocument<CompetencyFrameworkPayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_competency_framework_lan_core(&state, id, payload)
+}
+
+#[tauri::command]
 pub fn list_competency_frameworks(
     state: State<'_, AppState>,
 ) -> Result<Vec<JsonDocument<CompetencyFrameworkPayload>>, AppError> {
     state.with_pool(|pool| list_json(pool, Table::CompetencyFrameworks))
 }
 
-#[tauri::command]
-pub fn record_student_competency(
-    state: State<'_, AppState>,
-    payload: StudentCompetencyPayload,
-) -> Result<JsonDocument<StudentCompetencyPayload>, AppError> {
+pub(crate) fn record_student_competency_lan_core(state: &AppState, payload: StudentCompetencyPayload) -> Result<JsonDocument<StudentCompetencyPayload>, AppError> {
     let doc_id = format!("sc_{}_{}", payload.student_id, payload.competency_code);
     state.with_pool(|pool| {
         upsert_json(pool, Table::StudentCompetencies, &doc_id, 1, &payload)?;
@@ -1229,10 +1286,14 @@ pub fn record_student_competency(
 }
 
 #[tauri::command]
-pub fn get_class_competency_matrix(
+pub fn record_student_competency(
     state: State<'_, AppState>,
-    class_id: String,
-) -> Result<Vec<JsonDocument<StudentCompetencyPayload>>, AppError> {
+    payload: StudentCompetencyPayload,
+) -> Result<JsonDocument<StudentCompetencyPayload>, AppError> {
+    crate::commands::lms_v2_cmd::record_student_competency_lan_core(&state, payload)
+}
+
+pub(crate) fn get_class_competency_matrix_lan_core(state: &AppState, class_id: String) -> Result<Vec<JsonDocument<StudentCompetencyPayload>>, AppError> {
     state.with_pool(|pool| {
         let students: Vec<JsonDocument<StudentPayload>> = list_json(pool, Table::Students)?;
         let stu_ids: std::collections::HashSet<String> = students
@@ -1250,11 +1311,14 @@ pub fn get_class_competency_matrix(
 }
 
 #[tauri::command]
-pub fn upsert_badge(
+pub fn get_class_competency_matrix(
     state: State<'_, AppState>,
-    id: Option<String>,
-    payload: BadgePayload,
-) -> Result<JsonDocument<BadgePayload>, AppError> {
+    class_id: String,
+) -> Result<Vec<JsonDocument<StudentCompetencyPayload>>, AppError> {
+    crate::commands::lms_v2_cmd::get_class_competency_matrix_lan_core(&state, class_id)
+}
+
+pub(crate) fn upsert_badge_lan_core(state: &AppState, id: Option<String>, payload: BadgePayload) -> Result<JsonDocument<BadgePayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::Badges, &doc_id, 1, &payload)?;
@@ -1264,13 +1328,15 @@ pub fn upsert_badge(
 }
 
 #[tauri::command]
-pub fn award_badge(
+pub fn upsert_badge(
     state: State<'_, AppState>,
-    class_id: String,
-    student_id: String,
-    name: String,
-    criteria: String,
+    id: Option<String>,
+    payload: BadgePayload,
 ) -> Result<JsonDocument<BadgePayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_badge_lan_core(&state, id, payload)
+}
+
+pub(crate) fn award_badge_lan_core(state: &AppState, class_id: String, student_id: String, name: String, criteria: String) -> Result<JsonDocument<BadgePayload>, AppError> {
     let doc_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let payload = BadgePayload {
@@ -1296,6 +1362,17 @@ pub fn award_badge(
 }
 
 #[tauri::command]
+pub fn award_badge(
+    state: State<'_, AppState>,
+    class_id: String,
+    student_id: String,
+    name: String,
+    criteria: String,
+) -> Result<JsonDocument<BadgePayload>, AppError> {
+    crate::commands::lms_v2_cmd::award_badge_lan_core(&state, class_id, student_id, name, criteria)
+}
+
+#[tauri::command]
 pub fn list_badges(
     state: State<'_, AppState>,
     class_id: String,
@@ -1306,12 +1383,7 @@ pub fn list_badges(
     })
 }
 
-#[tauri::command]
-pub fn upsert_glossary_entry(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    payload: GlossaryEntryPayload,
-) -> Result<JsonDocument<GlossaryEntryPayload>, AppError> {
+pub(crate) fn upsert_glossary_entry_lan_core(state: &AppState, id: Option<String>, payload: GlossaryEntryPayload) -> Result<JsonDocument<GlossaryEntryPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::Glossaries, &doc_id, 1, &payload)?;
@@ -1321,10 +1393,28 @@ pub fn upsert_glossary_entry(
 }
 
 #[tauri::command]
+pub fn upsert_glossary_entry(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: GlossaryEntryPayload,
+) -> Result<JsonDocument<GlossaryEntryPayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_glossary_entry_lan_core(&state, id, payload)
+}
+
+#[tauri::command]
 pub fn list_glossary_entries(
     state: State<'_, AppState>,
 ) -> Result<Vec<JsonDocument<GlossaryEntryPayload>>, AppError> {
     state.with_pool(|pool| list_json(pool, Table::Glossaries))
+}
+
+pub(crate) fn upsert_classroom_activity_lan_core(state: &AppState, id: Option<String>, payload: ClassroomActivityPayload) -> Result<JsonDocument<ClassroomActivityPayload>, AppError> {
+    let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    state.with_pool(|pool| {
+        upsert_json(pool, Table::ClassroomActivities, &doc_id, 1, &payload)?;
+        get_json(pool, Table::ClassroomActivities, &doc_id)?
+            .ok_or_else(|| AppError::NotFound("Classroom activity not found".into()))
+    })
 }
 
 #[tauri::command]
@@ -1333,12 +1423,7 @@ pub fn upsert_classroom_activity(
     id: Option<String>,
     payload: ClassroomActivityPayload,
 ) -> Result<JsonDocument<ClassroomActivityPayload>, AppError> {
-    let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
-    state.with_pool(|pool| {
-        upsert_json(pool, Table::ClassroomActivities, &doc_id, 1, &payload)?;
-        get_json(pool, Table::ClassroomActivities, &doc_id)?
-            .ok_or_else(|| AppError::NotFound("Classroom activity not found".into()))
-    })
+    crate::commands::lms_v2_cmd::upsert_classroom_activity_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -1353,12 +1438,7 @@ pub fn list_classroom_activities(
     })
 }
 
-#[tauri::command]
-pub fn upsert_report_template(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    payload: ReportTemplatePayload,
-) -> Result<JsonDocument<ReportTemplatePayload>, AppError> {
+pub(crate) fn upsert_report_template_lan_core(state: &AppState, id: Option<String>, payload: ReportTemplatePayload) -> Result<JsonDocument<ReportTemplatePayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::ReportTemplates, &doc_id, 1, &payload)?;
@@ -1368,11 +1448,15 @@ pub fn upsert_report_template(
 }
 
 #[tauri::command]
-pub fn run_custom_report(
+pub fn upsert_report_template(
     state: State<'_, AppState>,
-    data_source: String,
-    class_id: String,
-) -> Result<Vec<serde_json::Value>, AppError> {
+    id: Option<String>,
+    payload: ReportTemplatePayload,
+) -> Result<JsonDocument<ReportTemplatePayload>, AppError> {
+    crate::commands::lms_v2_cmd::upsert_report_template_lan_core(&state, id, payload)
+}
+
+pub(crate) fn run_custom_report_lan_core(state: &AppState, data_source: String, class_id: String) -> Result<Vec<serde_json::Value>, AppError> {
     state.with_pool(|pool| match data_source.as_str() {
         "at_risk" => {
             let list = compute_at_risk_students_core(pool, &class_id)?;
@@ -1388,7 +1472,15 @@ pub fn run_custom_report(
 }
 
 #[tauri::command]
-pub fn get_ai_settings(state: State<'_, AppState>) -> Result<AiSettings, AppError> {
+pub fn run_custom_report(
+    state: State<'_, AppState>,
+    data_source: String,
+    class_id: String,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    crate::commands::lms_v2_cmd::run_custom_report_lan_core(&state, data_source, class_id)
+}
+
+pub(crate) fn get_ai_settings_lan_core(state: &AppState) -> Result<AiSettings, AppError> {
     state.with_pool(|pool| {
         let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
         let mut stmt =
@@ -1404,10 +1496,19 @@ pub fn get_ai_settings(state: State<'_, AppState>) -> Result<AiSettings, AppErro
 }
 
 #[tauri::command]
+pub fn get_ai_settings(state: State<'_, AppState>) -> Result<AiSettings, AppError> {
+    crate::commands::lms_v2_cmd::get_ai_settings_lan_core(&state)
+}
+
+#[tauri::command]
 pub fn update_ai_settings(
     state: State<'_, AppState>,
     settings: AiSettings,
 ) -> Result<AiSettings, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageAiAndOcrRuntime,
+    )?;
     state.with_pool(|pool| {
         let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
         let now = Utc::now().to_rfc3339();
@@ -1422,12 +1523,8 @@ pub fn update_ai_settings(
     })
 }
 
-#[tauri::command]
-pub async fn ai_run_action(
-    state: State<'_, AppState>,
-    request: AiActionRequest,
-) -> Result<AiActionResponse, AppError> {
-    let settings = get_ai_settings(state.clone())?;
+pub(crate) async fn ai_run_action_lan_core(state: &AppState, request: AiActionRequest) -> Result<AiActionResponse, AppError> {
+    let settings = get_ai_settings_lan_core(state)?;
     let res = execute_ai_action(&settings, &request).await?;
     let _ = state.with_pool(|pool| {
         record_audit_event(
@@ -1439,6 +1536,14 @@ pub async fn ai_run_action(
         )
     });
     Ok(res)
+}
+
+#[tauri::command]
+pub async fn ai_run_action(
+    state: State<'_, AppState>,
+    request: AiActionRequest,
+) -> Result<AiActionResponse, AppError> {
+    crate::commands::lms_v2_cmd::ai_run_action_lan_core(&state, request).await
 }
 
 // ============================================================================
@@ -1682,9 +1787,13 @@ fn all_exam_verification_boards() -> Vec<ExamBoardProvider> {
     ]
 }
 
+pub(crate) fn list_exam_verification_boards_lan_core() -> Vec<ExamBoardProvider> {
+    all_exam_verification_boards()
+}
+
 #[tauri::command]
 pub fn list_exam_verification_boards() -> Vec<ExamBoardProvider> {
-    all_exam_verification_boards()
+    crate::commands::lms_v2_cmd::list_exam_verification_boards_lan_core()
 }
 
 #[tauri::command]
@@ -1744,11 +1853,7 @@ pub fn save_exam_verification_api_config(
     })
 }
 
-#[tauri::command]
-pub fn get_saved_student_exam_results(
-    state: State<'_, AppState>,
-    student_id: String,
-) -> Result<Option<StudentExamVerificationBundle>, AppError> {
+pub(crate) fn get_saved_student_exam_results_lan_core(state: &AppState, student_id: String) -> Result<Option<StudentExamVerificationBundle>, AppError> {
     let key = format!("student_exam_results_{student_id}");
     state.with_pool(|pool| {
         let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
@@ -1762,6 +1867,14 @@ pub fn get_saved_student_exam_results(
         }
         Ok(None)
     })
+}
+
+#[tauri::command]
+pub fn get_saved_student_exam_results(
+    state: State<'_, AppState>,
+    student_id: String,
+) -> Result<Option<StudentExamVerificationBundle>, AppError> {
+    crate::commands::lms_v2_cmd::get_saved_student_exam_results_lan_core(&state, student_id)
 }
 
 fn collect_internal_student_exam_results(
@@ -1802,16 +1915,7 @@ fn collect_internal_student_exam_results(
     Ok(out)
 }
 
-#[tauri::command]
-pub async fn fetch_student_exam_results(
-    state: State<'_, AppState>,
-    student_id: String,
-    board_code: String,
-    doc_type: String,
-    roll_no: String,
-    passing_year: String,
-    dob: String,
-) -> Result<StudentExamVerificationBundle, AppError> {
+pub(crate) async fn fetch_student_exam_results_lan_core(state: &AppState, student_id: String, board_code: String, doc_type: String, roll_no: String, passing_year: String, dob: String) -> Result<StudentExamVerificationBundle, AppError> {
     let (student, internal_results, api_cfg) = state.with_pool(|pool| {
         let stu: JsonDocument<StudentPayload> = get_json(pool, Table::Students, &student_id)?
             .ok_or_else(|| AppError::NotFound("Enrolled student not found".into()))?;
@@ -1991,6 +2095,19 @@ pub async fn fetch_student_exam_results(
     })?;
 
     Ok(bundle)
+}
+
+#[tauri::command]
+pub async fn fetch_student_exam_results(
+    state: State<'_, AppState>,
+    student_id: String,
+    board_code: String,
+    doc_type: String,
+    roll_no: String,
+    passing_year: String,
+    dob: String,
+) -> Result<StudentExamVerificationBundle, AppError> {
+    crate::commands::lms_v2_cmd::fetch_student_exam_results_lan_core(&state, student_id, board_code, doc_type, roll_no, passing_year, dob).await
 }
 
 #[cfg(test)]
@@ -2299,7 +2416,7 @@ mod tests {
         {
             let conn = pool.get().unwrap();
             let uv: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-            assert_eq!(uv, 15);
+            assert_eq!(uv, crate::storage::migrations::LATEST_SCHEMA_VERSION);
         }
         let t0 = std::time::Instant::now();
         crate::storage::migrations::run_migrations(&pool).unwrap();

@@ -112,10 +112,41 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const autoFittedDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [totalPages, setTotalPages] = useState(1);
-  const [zoom, setZoom] = useState(1.15);
+  const [basePageWidth, setBasePageWidth] = useState(595);
+  const [zoom, setZoom] = useState(() => {
+    if (typeof window === "undefined") return 1.15;
+    if (window.innerWidth < 640) {
+      return Math.max(0.45, Math.min(1.0, (window.innerWidth - 20) / 595));
+    }
+    if (window.innerWidth < 1024) {
+      return Math.max(0.7, Math.min(1.1, (window.innerWidth - 80) / 595));
+    }
+    return 1.15;
+  });
+
+  const fitToContainerWidth = useCallback(async () => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const availW = Math.max(240, container.clientWidth - (window.innerWidth < 640 ? 12 : 32));
+    let naturalW = basePageWidth;
+    if (pdfDoc) {
+      try {
+        const clampedPage = Math.max(1, Math.min(pdfDoc.numPages, pageNumber));
+        const page = await pdfDoc.getPage(clampedPage);
+        naturalW = page.getViewport({ scale: 1 }).width;
+        setBasePageWidth(naturalW);
+      } catch {
+        // fall back to cached basePageWidth
+      }
+    }
+    const nextZoom = Math.max(0.35, Math.min(2.4, Number((availW / naturalW).toFixed(2))));
+    setZoom(nextZoom);
+  }, [basePageWidth, pageNumber, pdfDoc]);
   const [pageSize, setPageSize] = useState<{ width: number; height: number }>({
     width: 760,
     height: 1020,
@@ -365,6 +396,27 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
       const clampedPage = Math.max(1, Math.min(totalPages, pageNumber));
       const page = await pdfDoc.getPage(clampedPage);
       if (cancelled || !canvasRef.current) return;
+
+      const baseVp = page.getViewport({ scale: 1 });
+      setBasePageWidth(baseVp.width);
+      // Auto-fit newly loaded PDFs to the phone/tablet viewport width once per document
+      if (
+        autoFittedDocRef.current !== pdfDoc &&
+        typeof window !== "undefined" &&
+        window.innerWidth < 1024 &&
+        scrollContainerRef.current
+      ) {
+        autoFittedDocRef.current = pdfDoc;
+        const availW = Math.max(
+          240,
+          scrollContainerRef.current.clientWidth - (window.innerWidth < 640 ? 12 : 32)
+        );
+        const fit = Math.max(0.35, Math.min(1.4, Number((availW / baseVp.width).toFixed(2))));
+        if (Math.abs(fit - zoom) > 0.04) {
+          setZoom(fit);
+          return;
+        }
+      }
 
       const viewport = page.getViewport({ scale: zoom });
       setPageSize({ width: Math.floor(viewport.width), height: Math.floor(viewport.height) });
@@ -945,9 +997,9 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
         compactGrading={mode === "grading"}
       />
 
-      {/* Page & Zoom Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1.5 text-xs">
-        <div className="flex items-center gap-1.5">
+      {/* Page & Zoom Bar (single-row scrollable on phone) */}
+      <div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-xs md:flex-wrap md:px-3">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             disabled={pageNumber <= 1}
@@ -976,7 +1028,7 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
         )}
 
         {viewMode !== "visual" && (
-          <div className="inline-flex items-center gap-1.5">
+          <div className="inline-flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setKatexEnabled((v) => !v)}
@@ -1045,32 +1097,52 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
           </div>
         )}
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-            className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] p-1"
+            onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.15).toFixed(2))))}
+            className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 sm:p-1"
             title="Zoom Out"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-11 text-center font-medium tabular-nums">
+          <span className="w-10 text-center font-medium tabular-nums sm:w-11">
             {Math.round(zoom * 100)}%
           </span>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
-            className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] p-1"
+            onClick={() => setZoom((z) => Math.min(2.8, Number((z + 0.15).toFixed(2))))}
+            className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 sm:p-1"
             title="Zoom In"
           >
             <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              fitToContainerWidth();
+            }}
+            className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+            title="Fit PDF page to screen width"
+          >
+            Fit
           </button>
         </div>
       </div>
 
       {/* Scrollable Page Canvas + Native TextLayer + Interactive Overlay */}
-      <div className="flex-1 overflow-auto p-4">
-        <div className="mx-auto w-fit max-w-none">
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 overflow-auto overscroll-contain p-1.5 sm:p-4"
+        style={{ WebkitOverflowScrolling: "touch" }}
+      >
+        <div
+          className={
+            viewMode === "flow"
+              ? "mx-auto w-full max-w-[760px]"
+              : "mx-auto w-fit max-w-none"
+          }
+        >
           <div
             ref={surfaceRef}
             onPointerDown={handleSurfacePointerDown}
@@ -1078,19 +1150,21 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
             onPointerUp={handleSurfacePointerUp}
             style={
               viewMode === "flow"
-                ? { width: `${Math.round(760 * zoom)}px`, minHeight: `${Math.round(980 * zoom)}px` }
+                ? { width: "100%", maxWidth: `${Math.max(760, Math.round(760 * zoom))}px`, minHeight: "65vh" }
                 : viewMode === "layout"
                 ? { width: `${pageSize.width}px`, height: `${pageSize.height}px` }
                 : undefined
             }
-            className={`relative inline-block bg-white shadow-[var(--shadow-md)] ${
-              viewMode === "flow" ? "px-10 py-8" : "overflow-hidden"
+            className={`relative bg-white shadow-[var(--shadow-md)] ${
+              viewMode === "flow"
+                ? "block w-full px-3.5 py-4 sm:px-10 sm:py-8"
+                : "inline-block overflow-hidden"
             } ${
               tool === "highlight"
-                ? "cursor-text"
+                ? "cursor-text touch-pan-x touch-pan-y"
                 : tool === "select"
-                ? "cursor-default"
-                : "cursor-crosshair"
+                ? "cursor-default touch-pan-x touch-pan-y"
+                : "cursor-crosshair touch-none"
             }`}
           >
             <canvas ref={canvasRef} className={viewMode === "visual" ? "block" : "hidden"} />
@@ -1099,6 +1173,8 @@ export const PdfAnnotationStudio: React.FC<PdfAnnotationStudioProps> = ({
               /* Clean Reading Typography Layer (supports all iHatePDF tools + Indic/Urdu Unicode) */
               <div
                 onMouseUp={handleTextLayerMouseUp}
+                onPointerUp={handleTextLayerMouseUp}
+                onTouchEnd={handleTextLayerMouseUp}
                 style={{ fontFamily: "var(--font-sans)" }}
                 className={`relative z-10 space-y-3 ${
                   tool === "highlight" ? "select-text" : "select-none"

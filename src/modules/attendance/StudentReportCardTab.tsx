@@ -117,7 +117,7 @@ export const StudentReportCardTab: React.FC<StudentReportCardTabProps> = ({
         <select
           value={selectedStudentId}
           onChange={(e) => setSelectedStudentId(e.target.value)}
-          className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium min-w-[220px]"
+          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium sm:w-auto sm:min-w-[220px] sm:py-1.5"
         >
           {students.length === 0 ? (
             <option value="">No students in class</option>

@@ -448,11 +448,7 @@ fn convert_legacy_flow_to_scene_elements(payload: &MindMapPayload) -> Vec<serde_
     elements
 }
 
-#[tauri::command]
-pub fn hydrate_mindmap_scene(
-    state: State<'_, AppState>,
-    map_id: String,
-) -> Result<HydratedMindMapScene, AppError> {
+pub(crate) fn hydrate_mindmap_scene_lan_core(state: &AppState, map_id: String) -> Result<HydratedMindMapScene, AppError> {
     let mut doc: JsonDocument<MindMapPayload> = state.with_pool(|pool| {
         get_json(pool, Table::MindMaps, &map_id)?
             .ok_or_else(|| AppError::NotFound("Mind map not found".into()))
@@ -518,12 +514,14 @@ pub fn hydrate_mindmap_scene(
 }
 
 #[tauri::command]
-pub fn save_mindmap_bundle(
+pub fn hydrate_mindmap_scene(
     state: State<'_, AppState>,
-    id: Option<String>,
-    mut payload: MindMapPayload,
-    new_files: std::collections::HashMap<String, MindMapNewFile>,
-) -> Result<JsonDocument<MindMapPayload>, AppError> {
+    map_id: String,
+) -> Result<HydratedMindMapScene, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::hydrate_mindmap_scene_lan_core(&state, map_id)
+}
+
+pub(crate) fn save_mindmap_bundle_lan_core(state: &AppState, id: Option<String>, mut payload: MindMapPayload, new_files: std::collections::HashMap<String, MindMapNewFile>) -> Result<JsonDocument<MindMapPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     let safe_map = sanitize_asset_segment(&doc_id, "map_id")?;
 
@@ -557,10 +555,16 @@ pub fn save_mindmap_bundle(
 }
 
 #[tauri::command]
-pub fn build_study_plan_mermaid(
+pub fn save_mindmap_bundle(
     state: State<'_, AppState>,
-    study_plan_id: String,
-) -> Result<String, AppError> {
+    id: Option<String>,
+    payload: MindMapPayload,
+    new_files: std::collections::HashMap<String, MindMapNewFile>,
+) -> Result<JsonDocument<MindMapPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::save_mindmap_bundle_lan_core(&state, id, payload, new_files)
+}
+
+pub(crate) fn build_study_plan_mermaid_lan_core(state: &AppState, study_plan_id: String) -> Result<String, AppError> {
     state.with_pool(|pool| {
         let plan: JsonDocument<StudyPlanPayload> =
             get_json(pool, Table::StudyPlans, &study_plan_id)?
@@ -570,9 +574,14 @@ pub fn build_study_plan_mermaid(
 }
 
 #[tauri::command]
-pub fn get_or_seed_mindmap_library(
+pub fn build_study_plan_mermaid(
     state: State<'_, AppState>,
-) -> Result<Vec<serde_json::Value>, AppError> {
+    study_plan_id: String,
+) -> Result<String, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::build_study_plan_mermaid_lan_core(&state, study_plan_id)
+}
+
+pub(crate) fn get_or_seed_mindmap_library_lan_core(state: &AppState) -> Result<Vec<serde_json::Value>, AppError> {
     const KEY: &str = "mindmap_shape_library";
     const LIBRARY_SCHEMA_VERSION: i64 = 2;
     state.with_pool(|pool| {
@@ -605,6 +614,13 @@ pub fn get_or_seed_mindmap_library(
         )?;
         Ok(defaults)
     })
+}
+
+#[tauri::command]
+pub fn get_or_seed_mindmap_library(
+    state: State<'_, AppState>,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::get_or_seed_mindmap_library_lan_core(&state)
 }
 
 fn build_default_indian_curriculum_library() -> Vec<serde_json::Value> {
@@ -729,14 +745,7 @@ pub fn list_mind_maps(
     state.with_pool(|pool| list_json(pool, Table::MindMaps))
 }
 
-#[tauri::command]
-pub fn save_mindmap_asset(
-    state: State<'_, AppState>,
-    map_id: String,
-    file_id: String,
-    mime_type: String,
-    raw_bytes: Vec<u8>,
-) -> Result<String, AppError> {
+pub(crate) fn save_mindmap_asset_lan_core(state: &AppState, map_id: String, file_id: String, mime_type: String, raw_bytes: Vec<u8>) -> Result<String, AppError> {
     let safe_map = sanitize_asset_segment(&map_id, "map_id")?;
     let safe_file = sanitize_asset_segment(&file_id, "file_id")?;
     let ext = validate_mindmap_image_bytes(&raw_bytes, &mime_type)?;
@@ -747,10 +756,17 @@ pub fn save_mindmap_asset(
 }
 
 #[tauri::command]
-pub fn load_mindmap_asset(
+pub fn save_mindmap_asset(
     state: State<'_, AppState>,
-    rel_path: String,
-) -> Result<Vec<u8>, AppError> {
+    map_id: String,
+    file_id: String,
+    mime_type: String,
+    raw_bytes: Vec<u8>,
+) -> Result<String, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::save_mindmap_asset_lan_core(&state, map_id, file_id, mime_type, raw_bytes)
+}
+
+pub(crate) fn load_mindmap_asset_lan_core(state: &AppState, rel_path: String) -> Result<Vec<u8>, AppError> {
     if rel_path.contains("..") || std::path::Path::new(&rel_path).is_absolute() {
         return Err(AppError::Security(
             "Invalid asset path: traversal or absolute path rejected".into(),
@@ -773,10 +789,14 @@ pub fn load_mindmap_asset(
 }
 
 #[tauri::command]
-pub fn generate_mind_map_from_study_plan(
+pub fn load_mindmap_asset(
     state: State<'_, AppState>,
-    study_plan_id: String,
-) -> Result<JsonDocument<MindMapPayload>, AppError> {
+    rel_path: String,
+) -> Result<Vec<u8>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::load_mindmap_asset_lan_core(&state, rel_path)
+}
+
+pub(crate) fn generate_mind_map_from_study_plan_lan_core(state: &AppState, study_plan_id: String) -> Result<JsonDocument<MindMapPayload>, AppError> {
     state.with_pool(|pool| {
         let plan: JsonDocument<StudyPlanPayload> =
             get_json(pool, Table::StudyPlans, &study_plan_id)?
@@ -835,6 +855,14 @@ pub fn generate_mind_map_from_study_plan(
         get_json(pool, Table::MindMaps, &mm_id)?
             .ok_or_else(|| AppError::NotFound("Mind map not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn generate_mind_map_from_study_plan(
+    state: State<'_, AppState>,
+    study_plan_id: String,
+) -> Result<JsonDocument<MindMapPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::generate_mind_map_from_study_plan_lan_core(&state, study_plan_id)
 }
 
 // --- NCERT Hub Commands ---
@@ -1077,12 +1105,7 @@ fn replacement_ncert_codes(code: &str) -> Vec<&'static str> {
     }
 }
 
-#[tauri::command]
-pub async fn download_ncert_chapter_pdf(
-    state: State<'_, AppState>,
-    book_id: String,
-    chapter_number: u32,
-) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+pub(crate) async fn download_ncert_chapter_pdf_lan_core(state: &AppState, book_id: String, chapter_number: u32) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     let book: JsonDocument<NcertBookPayload> = state.with_pool(|pool| {
         get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))
@@ -1177,6 +1200,15 @@ pub async fn download_ncert_chapter_pdf(
     })
 }
 
+#[tauri::command]
+pub async fn download_ncert_chapter_pdf(
+    state: State<'_, AppState>,
+    book_id: String,
+    chapter_number: u32,
+) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::download_ncert_chapter_pdf_lan_core(&state, book_id, chapter_number).await
+}
+
 fn resolve_ncert_pdf_path(
     state: &AppState,
     book_id: &str,
@@ -1222,15 +1254,24 @@ fn resolve_ncert_pdf_path(
     Ok((target_rel, pdf_path))
 }
 
+pub(crate) fn read_ncert_pdf_bytes_vec_lan_core(state: &AppState, book_id: String, chapter_number: Option<u32>) -> Result<Vec<u8>, AppError> {
+    let (_rel, pdf_path) = resolve_ncert_pdf_path(state, &book_id, chapter_number)?;
+    let bytes = std::fs::read(&pdf_path)?;
+    Ok(bytes)
+}
+
+pub(crate) fn read_ncert_pdf_bytes_lan_core(state: &AppState, book_id: String, chapter_number: Option<u32>) -> Result<tauri::ipc::Response, AppError> {
+    let bytes = read_ncert_pdf_bytes_vec_lan_core(state, book_id, chapter_number)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 pub fn read_ncert_pdf_bytes(
     state: State<'_, AppState>,
     book_id: String,
     chapter_number: Option<u32>,
 ) -> Result<tauri::ipc::Response, AppError> {
-    let (_rel, pdf_path) = resolve_ncert_pdf_path(&state, &book_id, chapter_number)?;
-    let bytes = std::fs::read(&pdf_path)?;
-    Ok(tauri::ipc::Response::new(bytes))
+    crate::commands::mindmap_ncert_news_cmd::read_ncert_pdf_bytes_lan_core(&state, book_id, chapter_number)
 }
 
 fn group_pdf_items_into_lines(items: &[PdfTextItem]) -> Vec<PdfPageLine> {
@@ -1294,13 +1335,7 @@ fn group_pdf_items_into_lines(items: &[PdfTextItem]) -> Vec<PdfPageLine> {
     lines
 }
 
-#[tauri::command]
-pub fn convert_indic_script_bhasini(
-    text: String,
-    source_script: Option<String>,
-    target_lang: String,
-    native_digits: Option<bool>,
-) -> Result<String, AppError> {
+pub(crate) fn convert_indic_script_bhasini_lan_core(text: String, source_script: Option<String>, target_lang: String, native_digits: Option<bool>) -> Result<String, AppError> {
     Ok(crate::engines::indic_pdf_decoder::convert_indic_script_bhasini(
         &text,
         source_script.as_deref(),
@@ -1310,7 +1345,16 @@ pub fn convert_indic_script_bhasini(
 }
 
 #[tauri::command]
-pub fn decode_legacy_indic_text(text: String, encoding: String) -> Result<String, AppError> {
+pub fn convert_indic_script_bhasini(
+    text: String,
+    source_script: Option<String>,
+    target_lang: String,
+    native_digits: Option<bool>,
+) -> Result<String, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::convert_indic_script_bhasini_lan_core(text, source_script, target_lang, native_digits)
+}
+
+pub(crate) fn decode_legacy_indic_text_lan_core(text: String, encoding: String) -> Result<String, AppError> {
     let out = match encoding.as_str() {
         "nudi_kannada" | "nudi" => crate::engines::indic_pdf_decoder::decode_nudi_kannada(&text),
         "kruti_dev" | "krutidev" => crate::engines::indic_pdf_decoder::decode_kruti_dev(&text),
@@ -1321,14 +1365,11 @@ pub fn decode_legacy_indic_text(text: String, encoding: String) -> Result<String
 }
 
 #[tauri::command]
-pub async fn read_ncert_pdf_pages(
-    state: State<'_, AppState>,
-    book_id: String,
-    chapter_number: Option<u32>,
-    force_ocr: Option<bool>,
-    force_encoding: Option<String>,
-    ocr_engine: Option<String>,
-) -> Result<PdfReadResult, AppError> {
+pub fn decode_legacy_indic_text(text: String, encoding: String) -> Result<String, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::decode_legacy_indic_text_lan_core(text, encoding)
+}
+
+pub(crate) async fn read_ncert_pdf_pages_lan_core(state: &AppState, book_id: String, chapter_number: Option<u32>, force_ocr: Option<bool>, force_encoding: Option<String>, ocr_engine: Option<String>) -> Result<PdfReadResult, AppError> {
     let (target_rel, pdf_path) = resolve_ncert_pdf_path(&state, &book_id, chapter_number)?;
     let expected_lang = state
         .with_pool(|pool| {
@@ -1610,6 +1651,18 @@ pub async fn read_ncert_pdf_pages(
 }
 
 #[tauri::command]
+pub async fn read_ncert_pdf_pages(
+    state: State<'_, AppState>,
+    book_id: String,
+    chapter_number: Option<u32>,
+    force_ocr: Option<bool>,
+    force_encoding: Option<String>,
+    ocr_engine: Option<String>,
+) -> Result<PdfReadResult, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::read_ncert_pdf_pages_lan_core(&state, book_id, chapter_number, force_ocr, force_encoding, ocr_engine).await
+}
+
+#[tauri::command]
 pub fn attach_local_ncert_pdf(
     state: State<'_, AppState>,
     book_id: String,
@@ -1629,17 +1682,7 @@ pub fn attach_local_ncert_pdf(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub fn save_ncert_annotation(
-    state: State<'_, AppState>,
-    book_id: String,
-    chapter_id: String,
-    page: u32,
-    note_text: String,
-    x: Option<f64>,
-    y: Option<f64>,
-    color: Option<String>,
-) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+pub(crate) fn save_ncert_annotation_lan_core(state: &AppState, book_id: String, chapter_id: String, page: u32, note_text: String, x: Option<f64>, y: Option<f64>, color: Option<String>) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1660,11 +1703,20 @@ pub fn save_ncert_annotation(
 }
 
 #[tauri::command]
-pub fn delete_ncert_annotation(
+pub fn save_ncert_annotation(
     state: State<'_, AppState>,
     book_id: String,
-    annotation_id: String,
+    chapter_id: String,
+    page: u32,
+    note_text: String,
+    x: Option<f64>,
+    y: Option<f64>,
+    color: Option<String>,
 ) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::save_ncert_annotation_lan_core(&state, book_id, chapter_id, page, note_text, x, y, color)
+}
+
+pub(crate) fn delete_ncert_annotation_lan_core(state: &AppState, book_id: String, annotation_id: String) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1676,11 +1728,15 @@ pub fn delete_ncert_annotation(
 }
 
 #[tauri::command]
-pub fn save_ncert_highlight(
+pub fn delete_ncert_annotation(
     state: State<'_, AppState>,
     book_id: String,
-    highlight: NcertHighlight,
+    annotation_id: String,
 ) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::delete_ncert_annotation_lan_core(&state, book_id, annotation_id)
+}
+
+pub(crate) fn save_ncert_highlight_lan_core(state: &AppState, book_id: String, highlight: NcertHighlight) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1699,11 +1755,15 @@ pub fn save_ncert_highlight(
 }
 
 #[tauri::command]
-pub fn delete_ncert_highlight(
+pub fn save_ncert_highlight(
     state: State<'_, AppState>,
     book_id: String,
-    highlight_id: String,
+    highlight: NcertHighlight,
 ) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::save_ncert_highlight_lan_core(&state, book_id, highlight)
+}
+
+pub(crate) fn delete_ncert_highlight_lan_core(state: &AppState, book_id: String, highlight_id: String) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1715,11 +1775,15 @@ pub fn delete_ncert_highlight(
 }
 
 #[tauri::command]
-pub fn save_ncert_markup(
+pub fn delete_ncert_highlight(
     state: State<'_, AppState>,
     book_id: String,
-    markup: NcertMarkup,
+    highlight_id: String,
 ) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::delete_ncert_highlight_lan_core(&state, book_id, highlight_id)
+}
+
+pub(crate) fn save_ncert_markup_lan_core(state: &AppState, book_id: String, markup: NcertMarkup) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1738,11 +1802,15 @@ pub fn save_ncert_markup(
 }
 
 #[tauri::command]
-pub fn upsert_ncert_markup(
+pub fn save_ncert_markup(
     state: State<'_, AppState>,
     book_id: String,
     markup: NcertMarkup,
 ) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::save_ncert_markup_lan_core(&state, book_id, markup)
+}
+
+pub(crate) fn upsert_ncert_markup_lan_core(state: &AppState, book_id: String, markup: NcertMarkup) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1765,13 +1833,15 @@ pub fn upsert_ncert_markup(
 }
 
 #[tauri::command]
-pub fn replace_chapter_markups(
+pub fn upsert_ncert_markup(
     state: State<'_, AppState>,
     book_id: String,
-    chapter_id: String,
-    highlights: Vec<NcertHighlight>,
-    markups: Vec<NcertMarkup>,
+    markup: NcertMarkup,
 ) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::upsert_ncert_markup_lan_core(&state, book_id, markup)
+}
+
+pub(crate) fn replace_chapter_markups_lan_core(state: &AppState, book_id: String, chapter_id: String, highlights: Vec<NcertHighlight>, markups: Vec<NcertMarkup>) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1783,6 +1853,17 @@ pub fn replace_chapter_markups(
         get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn replace_chapter_markups(
+    state: State<'_, AppState>,
+    book_id: String,
+    chapter_id: String,
+    highlights: Vec<NcertHighlight>,
+    markups: Vec<NcertMarkup>,
+) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::replace_chapter_markups_lan_core(&state, book_id, chapter_id, highlights, markups)
 }
 
 #[tauri::command]
@@ -1799,12 +1880,7 @@ pub fn save_exported_pdf_bytes(
     Ok(dest_path)
 }
 
-#[tauri::command]
-pub fn delete_ncert_markup(
-    state: State<'_, AppState>,
-    book_id: String,
-    markup_id: String,
-) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+pub(crate) fn delete_ncert_markup_lan_core(state: &AppState, book_id: String, markup_id: String) -> Result<JsonDocument<NcertBookPayload>, AppError> {
     state.with_pool(|pool| {
         let mut book: JsonDocument<NcertBookPayload> = get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))?;
@@ -1815,21 +1891,29 @@ pub fn delete_ncert_markup(
     })
 }
 
+#[tauri::command]
+pub fn delete_ncert_markup(
+    state: State<'_, AppState>,
+    book_id: String,
+    markup_id: String,
+) -> Result<JsonDocument<NcertBookPayload>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::delete_ncert_markup_lan_core(&state, book_id, markup_id)
+}
+
 // --- Indian Education Board News Commands ---
 const SEED_BOARDS_JSON: &str = include_str!("../../resources/indian_boards_feeds.json");
 
-#[tauri::command]
-pub fn list_board_sources() -> Result<Vec<BoardFeedSource>, AppError> {
+pub(crate) fn list_board_sources_lan_core() -> Result<Vec<BoardFeedSource>, AppError> {
     let sources: Vec<BoardFeedSource> = serde_json::from_str(SEED_BOARDS_JSON)?;
     Ok(sources)
 }
 
 #[tauri::command]
-pub async fn refresh_board_news(
-    state: State<'_, AppState>,
-    board_code_filter: Option<String>,
-    state_code_filter: Option<String>,
-) -> Result<usize, AppError> {
+pub fn list_board_sources() -> Result<Vec<BoardFeedSource>, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::list_board_sources_lan_core()
+}
+
+pub(crate) async fn refresh_board_news_lan_core(state: &AppState, board_code_filter: Option<String>, state_code_filter: Option<String>) -> Result<usize, AppError> {
     let sources: Vec<BoardFeedSource> = serde_json::from_str(SEED_BOARDS_JSON)?;
     let filtered: Vec<BoardFeedSource> = sources
         .into_iter()
@@ -1898,6 +1982,15 @@ pub async fn refresh_board_news(
     })
 }
 
+#[tauri::command]
+pub async fn refresh_board_news(
+    state: State<'_, AppState>,
+    board_code_filter: Option<String>,
+    state_code_filter: Option<String>,
+) -> Result<usize, AppError> {
+    crate::commands::mindmap_ncert_news_cmd::refresh_board_news_lan_core(&state, board_code_filter, state_code_filter).await
+}
+
 pub fn seed_board_news_if_empty(conn: &rusqlite::Connection) -> Result<bool, AppError> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM board_news", [], |r| r.get(0))?;
     if count > 0 {
@@ -1961,12 +2054,7 @@ pub fn list_board_news(
     })
 }
 
-#[tauri::command]
-pub fn toggle_bookmark_news(
-    state: State<'_, AppState>,
-    news_id: String,
-    is_bookmarked: i32,
-) -> Result<(), AppError> {
+pub(crate) fn toggle_bookmark_news_lan_core(state: &AppState, news_id: String, is_bookmarked: i32) -> Result<(), AppError> {
     state.with_pool(|pool| {
         patch_json_path(
             pool,
@@ -1976,6 +2064,15 @@ pub fn toggle_bookmark_news(
             &json!(is_bookmarked),
         )
     })
+}
+
+#[tauri::command]
+pub fn toggle_bookmark_news(
+    state: State<'_, AppState>,
+    news_id: String,
+    is_bookmarked: i32,
+) -> Result<(), AppError> {
+    crate::commands::mindmap_ncert_news_cmd::toggle_bookmark_news_lan_core(&state, news_id, is_bookmarked)
 }
 
 #[cfg(test)]

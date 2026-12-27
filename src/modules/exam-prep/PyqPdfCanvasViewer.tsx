@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ScanSearch } from "lucide-react";
 import { PdfAnnotationStudio } from "@/components/pdf/PdfAnnotationStudio";
 import type { MiragePageDocument, MirageRuntimeStatus } from "@/components/pdf/mirageTypes";
-import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type { NcertAnnotation, NcertHighlight, NcertMarkup } from "@/lib/types";
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {
@@ -68,7 +68,7 @@ export const PyqPdfCanvasViewer: React.FC<PyqPdfCanvasViewerProps> = ({
   }, [storageKey]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!shouldUseRemoteOrTauri()) return;
     tauriApi
       .checkMirageOcrStatus()
       .then(setMirageStatus)

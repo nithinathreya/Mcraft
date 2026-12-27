@@ -57,14 +57,14 @@ const SNAP_THRESHOLD = 8;
 const DRAG_DEADZONE_PX = 4;
 
 const HANDLE_SPECS: Array<{ mode: HandleMode; cls: string }> = [
-  { mode: "nw", cls: "-left-1.5 -top-1.5 cursor-nwse-resize" },
-  { mode: "n", cls: "left-1/2 -top-1.5 -translate-x-1/2 cursor-ns-resize" },
-  { mode: "ne", cls: "-right-1.5 -top-1.5 cursor-nesw-resize" },
-  { mode: "e", cls: "-right-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize" },
-  { mode: "se", cls: "-bottom-1.5 -right-1.5 cursor-nwse-resize" },
-  { mode: "s", cls: "left-1/2 -bottom-1.5 -translate-x-1/2 cursor-ns-resize" },
-  { mode: "sw", cls: "-bottom-1.5 -left-1.5 cursor-nesw-resize" },
-  { mode: "w", cls: "-left-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize" },
+  { mode: "nw", cls: "-left-2.5 -top-2.5 sm:-left-1.5 sm:-top-1.5 cursor-nwse-resize" },
+  { mode: "n", cls: "left-1/2 -top-2.5 sm:-top-1.5 -translate-x-1/2 cursor-ns-resize" },
+  { mode: "ne", cls: "-right-2.5 -top-2.5 sm:-right-1.5 sm:-top-1.5 cursor-nesw-resize" },
+  { mode: "e", cls: "-right-2.5 sm:-right-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize" },
+  { mode: "se", cls: "-bottom-2.5 -right-2.5 sm:-bottom-1.5 sm:-right-1.5 cursor-nwse-resize" },
+  { mode: "s", cls: "left-1/2 -bottom-2.5 sm:-bottom-1.5 -translate-x-1/2 cursor-ns-resize" },
+  { mode: "sw", cls: "-bottom-2.5 -left-2.5 sm:-bottom-1.5 sm:-left-1.5 cursor-nesw-resize" },
+  { mode: "w", cls: "-left-2.5 sm:-left-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize" },
 ];
 
 export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
@@ -280,9 +280,10 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
     if (editingId === el.id || ev.button !== 0) return;
     ev.stopPropagation();
     // Only preventDefault on resize handles — calling preventDefault on move
-    // pointerdown suppresses dblclick and textarea focus on macOS WKWebView.
+    // pointerdown suppresses dblclick and textarea focus on macOS WKWebView / Android Chrome.
     if (mode !== "move") {
       ev.preventDefault();
+      (ev.currentTarget as HTMLElement).setPointerCapture?.(ev.pointerId);
     }
     setSelectedId(el.id);
     setDrag({
@@ -317,11 +318,11 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
 
   return (
     <div className="space-y-2">
-      {/* Persistent Inspector Bar (fixed min-height prevents layout jump on initial click) */}
-      <div className="flex min-h-[40px] flex-wrap items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] shadow-sm">
+      {/* Persistent Inspector Bar (horizontally scrollable on phone, wraps on desktop) */}
+      <div className="flex min-h-[40px] flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] shadow-sm sm:flex-wrap sm:overflow-visible">
         {!selectedEl ? (
-          <span className="text-[11px] text-[var(--text-muted)]">
-            Click an object to select &amp; format • Double-click text, table, or chart to edit
+          <span className="whitespace-nowrap text-[11px] text-[var(--text-muted)]">
+            Tap an object to select • Double-tap text, table, or chart to edit
           </span>
         ) : (
           <>
@@ -608,8 +609,8 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
                   isEditing
                     ? "cursor-text ring-2 ring-[var(--accent-primary)]"
                     : isSelected
-                      ? "cursor-move ring-2 ring-[var(--accent-primary)]"
-                      : "cursor-move hover:ring-1 hover:ring-[var(--accent-primary)]/60"
+                      ? "touch-none cursor-move ring-2 ring-[var(--accent-primary)]"
+                      : "touch-none cursor-move hover:ring-1 hover:ring-[var(--accent-primary)]/60"
                 }`}
               >
                 {el.fragment_order ? (
@@ -773,7 +774,7 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
                     >
                       <button
                         type="button"
-                        onMouseDown={(ev) => {
+                        onPointerDown={(ev) => {
                           ev.preventDefault();
                           commitEdit();
                         }}
@@ -783,7 +784,7 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
                       </button>
                       <button
                         type="button"
-                        onMouseDown={(ev) => {
+                        onPointerDown={(ev) => {
                           ev.preventDefault();
                           editingCancelRef.current = true;
                           setEditingId(null);
@@ -803,7 +804,7 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
                     <div
                       key={hSpec.mode}
                       onPointerDown={(ev) => startDrag(ev, el, hSpec.mode)}
-                      className={`absolute h-3 w-3 rounded-full border-2 border-[var(--accent-primary)] bg-white shadow ${hSpec.cls}`}
+                      className={`absolute h-5 w-5 touch-none rounded-full border-2 border-[var(--accent-primary)] bg-white shadow sm:h-3 sm:w-3 ${hSpec.cls}`}
                     />
                   ))}
               </div>

@@ -30,14 +30,7 @@ fn load_teachers_map(pool: &crate::storage::db::DbPool) -> Result<TeachersBundle
     Ok((docs, map))
 }
 
-#[tauri::command]
-pub fn generate_class_timetable_draft(
-    state: State<'_, AppState>,
-    timetable_id: String,
-    class_id: Option<String>,
-    working_days: Vec<String>,
-    periods_per_day: Option<u32>,
-) -> Result<GenerationReport, AppError> {
+pub(crate) fn generate_class_timetable_draft_lan_core(state: &AppState, timetable_id: String, class_id: Option<String>, working_days: Vec<String>, periods_per_day: Option<u32>) -> Result<GenerationReport, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -112,11 +105,18 @@ pub fn generate_class_timetable_draft(
 }
 
 #[tauri::command]
-pub fn detect_timetable_conflicts_cmd(
+pub fn generate_class_timetable_draft(
     state: State<'_, AppState>,
     timetable_id: String,
-    status: String,
-) -> Result<Vec<TimetableConflict>, AppError> {
+    class_id: Option<String>,
+    working_days: Vec<String>,
+    periods_per_day: Option<u32>,
+) -> Result<GenerationReport, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_studio_cmd::generate_class_timetable_draft_lan_core(&state, timetable_id, class_id, working_days, periods_per_day)
+}
+
+pub(crate) fn detect_timetable_conflicts_cmd_lan_core(state: &AppState, timetable_id: String, status: String) -> Result<Vec<TimetableConflict>, AppError> {
     state.with_pool(|pool| {
         let doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -131,13 +131,17 @@ pub fn detect_timetable_conflicts_cmd(
     })
 }
 
-/// Zero-conflict publish gate: rejects publishing if any hard conflict (TEACHER / ROOM / CLASS) exists.
 #[tauri::command]
-pub fn publish_timetable(
+pub fn detect_timetable_conflicts_cmd(
     state: State<'_, AppState>,
     timetable_id: String,
-    class_id: Option<String>,
-) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    status: String,
+) -> Result<Vec<TimetableConflict>, AppError> {
+    crate::commands::timetable_studio_cmd::detect_timetable_conflicts_cmd_lan_core(&state, timetable_id, status)
+}
+
+/// Zero-conflict publish gate: rejects publishing if any hard conflict (TEACHER / ROOM / CLASS) exists.
+pub(crate) fn publish_timetable_lan_core(state: &AppState, timetable_id: String, class_id: Option<String>) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -201,10 +205,16 @@ pub fn publish_timetable(
 }
 
 #[tauri::command]
-pub fn clone_published_to_draft(
+pub fn publish_timetable(
     state: State<'_, AppState>,
     timetable_id: String,
+    class_id: Option<String>,
 ) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_studio_cmd::publish_timetable_lan_core(&state, timetable_id, class_id)
+}
+
+pub(crate) fn clone_published_to_draft_lan_core(state: &AppState, timetable_id: String) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -231,13 +241,15 @@ pub fn clone_published_to_draft(
 }
 
 #[tauri::command]
-pub fn assign_proxy_slot(
+pub fn clone_published_to_draft(
     state: State<'_, AppState>,
     timetable_id: String,
-    entry_id: String,
-    proxy_teacher_id: String,
-    proxy_date: String,
 ) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_studio_cmd::clone_published_to_draft_lan_core(&state, timetable_id)
+}
+
+pub(crate) fn assign_proxy_slot_lan_core(state: &AppState, timetable_id: String, entry_id: String, proxy_teacher_id: String, proxy_date: String) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -267,11 +279,18 @@ pub fn assign_proxy_slot(
 }
 
 #[tauri::command]
-pub fn clear_proxy_slot(
+pub fn assign_proxy_slot(
     state: State<'_, AppState>,
     timetable_id: String,
     entry_id: String,
+    proxy_teacher_id: String,
+    proxy_date: String,
 ) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_studio_cmd::assign_proxy_slot_lan_core(&state, timetable_id, entry_id, proxy_teacher_id, proxy_date)
+}
+
+pub(crate) fn clear_proxy_slot_lan_core(state: &AppState, timetable_id: String, entry_id: String) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -295,6 +314,16 @@ pub fn clear_proxy_slot(
 }
 
 #[tauri::command]
+pub fn clear_proxy_slot(
+    state: State<'_, AppState>,
+    timetable_id: String,
+    entry_id: String,
+) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_studio_cmd::clear_proxy_slot_lan_core(&state, timetable_id, entry_id)
+}
+
+#[tauri::command]
 pub fn list_timetable_rooms(
     state: State<'_, AppState>,
 ) -> Result<Vec<JsonDocument<RoomPayload>>, AppError> {
@@ -307,6 +336,10 @@ pub fn save_timetable_room(
     id: Option<String>,
     payload: RoomPayload,
 ) -> Result<JsonDocument<RoomPayload>, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageRooms,
+    )?;
     let rid = id
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("rm_{}", Uuid::new_v4().simple()));
@@ -317,17 +350,17 @@ pub fn save_timetable_room(
     })
 }
 
-#[tauri::command]
-pub fn delete_timetable_room(state: State<'_, AppState>, id: String) -> Result<bool, AppError> {
+pub(crate) fn delete_timetable_room_lan_core(state: &AppState, id: String) -> Result<bool, AppError> {
     state.with_pool(|pool| delete_by_id(pool, Table::Rooms, &id))
 }
 
 #[tauri::command]
-pub fn auto_assign_free_room(
-    state: State<'_, AppState>,
-    timetable_id: String,
-    entry_id: String,
-) -> Result<JsonDocument<TimetablePayload>, AppError> {
+pub fn delete_timetable_room(state: State<'_, AppState>, id: String) -> Result<bool, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageRooms,)?;
+    crate::commands::timetable_studio_cmd::delete_timetable_room_lan_core(&state, id)
+}
+
+pub(crate) fn auto_assign_free_room_lan_core(state: &AppState, timetable_id: String, entry_id: String) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -356,11 +389,15 @@ pub fn auto_assign_free_room(
 }
 
 #[tauri::command]
-pub fn get_timetable_reports(
+pub fn auto_assign_free_room(
     state: State<'_, AppState>,
     timetable_id: String,
-    status: String,
-) -> Result<TimetableAnalyticsBundle, AppError> {
+    entry_id: String,
+) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::commands::timetable_studio_cmd::auto_assign_free_room_lan_core(&state, timetable_id, entry_id)
+}
+
+pub(crate) fn get_timetable_reports_lan_core(state: &AppState, timetable_id: String, status: String) -> Result<TimetableAnalyticsBundle, AppError> {
     state.with_pool(|pool| {
         let doc: JsonDocument<TimetablePayload> =
             get_json(pool, Table::Timetables, &timetable_id)?
@@ -397,6 +434,15 @@ pub fn get_timetable_reports(
             conflicts,
         })
     })
+}
+
+#[tauri::command]
+pub fn get_timetable_reports(
+    state: State<'_, AppState>,
+    timetable_id: String,
+    status: String,
+) -> Result<TimetableAnalyticsBundle, AppError> {
+    crate::commands::timetable_studio_cmd::get_timetable_reports_lan_core(&state, timetable_id, status)
 }
 
 #[tauri::command]

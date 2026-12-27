@@ -341,3 +341,35 @@ pub fn search_fts(pool: &DbPool, query: &str, limit: usize) -> Result<Vec<Search
     }
     Ok(out)
 }
+
+pub fn get_app_setting_json<T: DeserializeOwned>(
+    pool: &DbPool,
+    key: &str,
+) -> Result<Option<T>, AppError> {
+    let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
+    let mut stmt = conn.prepare_cached("SELECT payload FROM app_settings WHERE key = ?1")?;
+    let mut rows = stmt.query(params![key])?;
+    if let Some(row) = rows.next()? {
+        let raw: String = row.get(0)?;
+        Ok(Some(serde_json::from_str(&raw)?))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn set_app_setting_json<T: Serialize>(
+    pool: &DbPool,
+    key: &str,
+    payload: &T,
+) -> Result<(), AppError> {
+    let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
+    let now = Utc::now().to_rfc3339();
+    let json_str = serde_json::to_string(payload)?;
+    conn.execute(
+        "INSERT INTO app_settings (key, schema_version, payload, updated_at)
+         VALUES (?1, 1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+        params![key, json_str, now],
+    )?;
+    Ok(())
+}

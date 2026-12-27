@@ -31,6 +31,18 @@ const TRANSLATE_LANGUAGES = [
   { code: "as", label: "Assamese (অসমীয়া)" },
 ];
 
+const COMPETENCY_QUESTION_TYPES = new Set([
+  "mcq_single",
+  "mcq_multi",
+  "assertion_reason",
+  "case_study",
+  "match_following",
+]);
+
+function roundMarks(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
 export const TestsView: React.FC = () => {
   const { t } = useTranslation();
   const [questions, setQuestions] = useState<JsonDocument<QuestionPayload>[]>([]);
@@ -82,13 +94,16 @@ export const TestsView: React.FC = () => {
     ]);
     setQuestions(qList);
     if (eList.length === 0) {
+      const initialMaxMarks = roundMarks(
+        qList.reduce((sum, q) => sum + (Number(q.payload.marks) || 0), 0)
+      );
       const created = await tauriApi.upsertTestExam({
         title: "Class 10-A • Mathematics (Unit Test)",
         class_id: "",
         subject_code: "MATH",
         exam_date: "2026-12-20",
         duration_minutes: 45,
-        max_marks: 0,
+        max_marks: initialMaxMarks,
         status: "draft",
         instructions: [],
         sections: [{ name: "Section A", description: "Questions", question_ids: qList.map((q) => q.id) }],
@@ -143,8 +158,25 @@ export const TestsView: React.FC = () => {
       .includes(letter);
   };
 
-  const totalMarks = bankSummary.total_marks;
-  const competencyPct = bankSummary.competency_pct;
+  const liveTotalMarks = roundMarks(
+    questions.reduce((sum, q) => sum + (Number(q.payload.marks) || 0), 0)
+  );
+  const liveCompetencyMarks = questions.reduce(
+    (sum, q) =>
+      sum +
+      (COMPETENCY_QUESTION_TYPES.has(q.payload.question_type)
+        ? Number(q.payload.marks) || 0
+        : 0),
+    0
+  );
+  const totalMarks =
+    questions.length > 0
+      ? liveTotalMarks
+      : roundMarks(bankSummary.total_marks || activeExam?.payload.max_marks || 0);
+  const competencyPct =
+    liveTotalMarks > 0
+      ? Math.round((liveCompetencyMarks / liveTotalMarks) * 100)
+      : bankSummary.competency_pct;
 
   const persistExam = async (patch: Partial<TestExamPayload>) => {
     if (!activeExam) return;
@@ -708,7 +740,7 @@ export const TestsView: React.FC = () => {
               value={sarvamKey}
               onChange={(e) => setSarvamKey(e.target.value)}
               placeholder="Enter Sarvam AI api-subscription-key..."
-              className="flex-1 min-w-[240px] rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
+              className="w-full flex-1 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 sm:w-auto sm:min-w-[240px]"
             />
             <button
               type="submit"
@@ -1235,8 +1267,8 @@ export const TestsView: React.FC = () => {
                 className="mt-1 w-full bg-transparent text-center text-lg font-bold focus:outline-none"
               />
               <div className="mt-1 flex items-center justify-center gap-6 text-xs text-[var(--text-secondary)]">
-                <span>Max Marks: {totalMarks}</span>
-                <label className="flex items-center gap-1">
+                <span className="tabular-nums">Max Marks: {totalMarks}</span>
+                <label className="flex items-center gap-1.5">
                   Time:
                   <input
                     type="number"
@@ -1256,7 +1288,7 @@ export const TestsView: React.FC = () => {
                     onBlur={() =>
                       persistExam({ duration_minutes: activeExam.payload.duration_minutes })
                     }
-                    className="w-12 rounded border border-[var(--border-subtle)] bg-transparent px-1 text-center"
+                    className="w-12 rounded border border-[var(--border-subtle)] bg-transparent px-1.5 py-0.5 text-center tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   />
                   Mins
                 </label>

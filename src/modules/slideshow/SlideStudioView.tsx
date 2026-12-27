@@ -4,6 +4,8 @@ import { emit, listen } from "@tauri-apps/api/event";
 import {
   BarChart3,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CopyPlus,
   Download,
   Image as ImageIcon,
@@ -28,6 +30,8 @@ import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { uploadFileForLan } from "@/lib/lanFileTransfer";
+import { useViewport } from "@/hooks/useViewport";
 import type { SlideDeckRecord, SlideEngineStatus } from "@/lib/types";
 import { useAppStore } from "@/store/appStore";
 import { ClassroomGeneratorModal } from "./ClassroomGeneratorModal";
@@ -58,6 +62,8 @@ import {
 
 export const SlideStudioView: React.FC = () => {
   const { activeClassId } = useAppStore();
+  const notesRevision = useAppStore((s) => s.lanSyncRevisions.notes ?? 0);
+  const { isPhone, isDesktop } = useViewport();
   const [engineStatus, setEngineStatus] = useState<SlideEngineStatus | null>(null);
   const [decks, setDecks] = useState<SlideDeckRecord[]>([]);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
@@ -91,7 +97,9 @@ export const SlideStudioView: React.FC = () => {
   const [openRibbonMenu, setOpenRibbonMenu] = useState<
     null | "layout" | "shape" | "chart" | "theme" | "transition" | "animate"
   >(null);
-  const [showDecksRail, setShowDecksRail] = useState(true);
+  const [showDecksRail, setShowDecksRail] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
+  );
   const [fullscreenEdit, setFullscreenEdit] = useState(false);
 
   // New deck modal fields
@@ -105,6 +113,8 @@ export const SlideStudioView: React.FC = () => {
   const [showMode, setShowMode] = useState<"off" | "speaker" | "kiosk">("off");
   const [showBlackout, setShowBlackout] = useState<"none" | "black" | "white">("none");
   const picInputRef = useRef<HTMLInputElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const saveTimerRef = useRef<number | null>(null);
 
   const showNotice = useCallback((msg: string) => {
@@ -125,7 +135,14 @@ export const SlideStudioView: React.FC = () => {
   useEffect(() => {
     tauriApi.getSlideEngineStatus().then(setEngineStatus).catch(() => {});
     refreshDecks();
-  }, [refreshDecks]);
+  }, [refreshDecks, notesRevision]);
+
+  // Keep active deck synced when another teacher or Host PC saves over School LAN
+  useEffect(() => {
+    if (notesRevision === 0 || !activeDeckId || busy || saveStatus === "saving") return;
+    loadActiveDeckContent(activeDeckId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesRevision]);
 
   const activeDeck = useMemo(
     () => decks.find((d) => d.id === activeDeckId) ?? null,
@@ -613,7 +630,11 @@ export const SlideStudioView: React.FC = () => {
   const handleImportFile = async () => {
     try {
       if (!isTauriRuntime()) {
-        showNotice("File import requires the desktop app runtime.");
+        if (useAppStore.getState().transportMode === "lan_browser_client") {
+          importInputRef.current?.click();
+          return;
+        }
+        showNotice("File import requires the desktop app or a School LAN connection.");
         return;
       }
       const selected = await openDialog({
@@ -634,6 +655,28 @@ export const SlideStudioView: React.FC = () => {
       );
       await refreshDecks();
       setActiveDeckId(res.deck.id);
+      if (!isDesktop) setShowDecksRail(false);
+      const warnText = res.warnings.length > 0 ? ` (${res.warnings.join(" ")})` : "";
+      showNotice(`Imported "${res.deck.payload.title}"${warnText}`);
+    } catch (err) {
+      showNotice(`Import error: ${formatSlideError(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportBrowserFile = async (file: File) => {
+    setBusy(true);
+    try {
+      const uploaded = await uploadFileForLan(file);
+      const res = await tauriApi.importPresentationFile(
+        uploaded.file_ref,
+        activeClassId || "",
+        subjectFilter === "all" ? "GEN" : subjectFilter
+      );
+      await refreshDecks();
+      setActiveDeckId(res.deck.id);
+      if (!isDesktop) setShowDecksRail(false);
       const warnText = res.warnings.length > 0 ? ` (${res.warnings.join(" ")})` : "";
       showNotice(`Imported "${res.deck.payload.title}"${warnText}`);
     } catch (err) {
@@ -697,6 +740,15 @@ export const SlideStudioView: React.FC = () => {
 
   const openPresenterDualWindow = async () => {
     if (!activeDeckId) return;
+    if (!isTauriRuntime()) {
+      const url = `/?presenter=1&deck=${encodeURIComponent(activeDeckId)}&slide=${activeFlatIndex}`;
+      const opened = window.open(url, "_blank", "noopener");
+      if (!opened) {
+        setShowMode("speaker");
+        showNotice("Popup blocked — opened in-app Slide Show instead.");
+      }
+      return;
+    }
     try {
       await tauriApi.openPresenterWindow(activeDeckId, activeFlatIndex);
       setShowMode("speaker");
@@ -716,7 +768,18 @@ export const SlideStudioView: React.FC = () => {
   };
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] min-h-0 flex-col gap-3">
+    <div className="flex min-h-[calc(100dvh-7.5rem)] flex-col gap-2.5 sm:gap-3 lg:h-[calc(100dvh-4rem)] lg:min-h-0">
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".pptx,.potx,.ppsx,.ppt,.pot,.pps,.deckcraft,.slidecraft,.md,.txt,.rtf,.pptm"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleImportBrowserFile(f);
+          e.target.value = "";
+        }}
+      />
       {/* Studio Header Bar */}
       <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 shadow-sm">
         {/* Row 1: Title + Primary Actions */}
@@ -793,6 +856,7 @@ export const SlideStudioView: React.FC = () => {
                   </button>
                 </>
               )}
+              {isTauriRuntime() && (
               <button
                 type="button"
                 onClick={handleOpenMcpConfig}
@@ -801,6 +865,7 @@ export const SlideStudioView: React.FC = () => {
               >
                 MCP
               </button>
+              )}
             </div>
 
             {/* Compact More menu on narrow windows */}
@@ -871,6 +936,7 @@ export const SlideStudioView: React.FC = () => {
                         <div className="my-1 border-t border-[var(--border-subtle)]" />
                       </>
                     )}
+                    {isTauriRuntime() && (
                     <button
                       type="button"
                       role="menuitem"
@@ -882,6 +948,7 @@ export const SlideStudioView: React.FC = () => {
                     >
                       MCP Server Config
                     </button>
+                    )}
                   </div>
                 </>
               )}
@@ -989,7 +1056,10 @@ export const SlideStudioView: React.FC = () => {
                 return (
                   <div
                     key={d.id}
-                    onClick={() => setActiveDeckId(d.id)}
+                    onClick={() => {
+                      setActiveDeckId(d.id);
+                      if (!isDesktop) setShowDecksRail(false);
+                    }}
                     className={`group flex cursor-pointer items-start justify-between gap-2 rounded-[var(--radius-sm)] border p-2.5 text-xs transition ${
                       selected
                         ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)]"
@@ -1008,7 +1078,7 @@ export const SlideStudioView: React.FC = () => {
                         e.stopPropagation();
                         setDeleteTarget(d);
                       }}
-                      className="rounded p-1 text-rose-500 opacity-0 transition hover:bg-rose-50 group-hover:opacity-100 dark:hover:bg-rose-950/40"
+                      className="rounded p-1 text-rose-500 opacity-100 transition hover:bg-rose-50 sm:opacity-0 sm:group-hover:opacity-100 dark:hover:bg-rose-950/40"
                       title="Delete deck"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1025,7 +1095,7 @@ export const SlideStudioView: React.FC = () => {
         <div
           className={
             fullscreenEdit && activeDeck
-              ? "fixed inset-0 z-40 flex min-h-0 flex-col gap-2 bg-[var(--bg-canvas)] pt-12 px-3 pb-3"
+              ? "fixed inset-0 z-40 flex min-h-0 flex-col gap-2 bg-[var(--bg-canvas)] px-2 pb-[max(0.75rem,var(--safe-bottom))] pt-[max(3rem,calc(var(--safe-top)+3rem))] sm:px-3"
               : `flex min-h-0 flex-col gap-2 ${
                   showDecksRail ? "lg:col-span-9" : "lg:col-span-12"
                 }`
@@ -1034,7 +1104,7 @@ export const SlideStudioView: React.FC = () => {
           {fullscreenEdit && activeDeck && (
             <div
               data-tauri-drag-region
-              className="fixed inset-x-0 top-0 z-40 flex h-12 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] pl-20 pr-4 text-xs"
+              className="fixed inset-x-0 top-0 z-40 flex h-12 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] pl-3 pr-3 pt-[var(--safe-top)] text-xs sm:pl-20 sm:pr-4"
             >
               <span className="truncate font-semibold text-[var(--text-primary)]">
                 {activeDeck.payload.title} — Fullscreen Edit
@@ -1042,9 +1112,9 @@ export const SlideStudioView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setFullscreenEdit(false)}
-                className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
               >
-                Exit Fullscreen (Esc)
+                Exit{isPhone ? "" : " Fullscreen (Esc)"}
               </button>
             </div>
           )}
@@ -1579,14 +1649,57 @@ export const SlideStudioView: React.FC = () => {
       {/* Fullscreen Unified Reveal-Style Slide Show Projection */}
       {showMode !== "off" && activeDeck && (
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black pt-11 px-4 pb-4"
-          onClick={() => {
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black px-2 pb-[max(4.75rem,calc(var(--safe-bottom)+4.75rem))] pt-[max(0.75rem,var(--safe-top))] sm:px-4 sm:pt-11"
+          onTouchStart={(e) => {
+            const t = e.touches[0];
+            if (t) swipeStartRef.current = { x: t.clientX, y: t.clientY };
+          }}
+          onTouchEnd={(e) => {
+            if (!swipeStartRef.current || showOverview) return;
+            const t = e.changedTouches[0];
+            if (!t) return;
+            const dx = t.clientX - swipeStartRef.current.x;
+            const dy = t.clientY - swipeStartRef.current.y;
+            swipeStartRef.current = null;
+            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+              if (dx < 0) {
+                const maxF = getMaxFragmentStep(currentSlideNode);
+                if (activeFragment < maxF) setActiveFragment((f) => f + 1);
+                else {
+                  const next = flatSlides[Math.min(flatSlides.length - 1, activeFlatIndex + 1)];
+                  if (next) selectHV(next.h, next.v);
+                }
+              } else if (activeFragment > 0) {
+                setActiveFragment((f) => f - 1);
+              } else {
+                const prev = flatSlides[Math.max(0, activeFlatIndex - 1)];
+                if (prev) {
+                  selectHV(prev.h, prev.v);
+                  setActiveFragment(getMaxFragmentStep(prev.slide));
+                }
+              }
+            }
+          }}
+          onClick={(e) => {
+            if (showOverview) return;
+            const isLeftEdge = e.clientX < window.innerWidth * 0.28;
+            if (isLeftEdge) {
+              if (activeFragment > 0) {
+                setActiveFragment((f) => f - 1);
+              } else {
+                const prev = flatSlides[Math.max(0, activeFlatIndex - 1)];
+                if (prev) {
+                  selectHV(prev.h, prev.v);
+                  setActiveFragment(getMaxFragmentStep(prev.slide));
+                }
+              }
+              return;
+            }
             const maxF = getMaxFragmentStep(currentSlideNode);
             if (activeFragment < maxF) {
               setActiveFragment((f) => f + 1);
             } else {
-              const idx = flatSlides.findIndex((s) => s.h === activeH && s.v === activeV);
-              const next = flatSlides[Math.min(flatSlides.length - 1, idx + 1)];
+              const next = flatSlides[Math.min(flatSlides.length - 1, activeFlatIndex + 1)];
               if (next) selectHV(next.h, next.v);
             }
           }}
@@ -1683,43 +1796,75 @@ export const SlideStudioView: React.FC = () => {
           )}
 
           <div
-            className="fixed bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900/85 px-4 py-1.5 text-xs text-white backdrop-blur"
+            className="fixed bottom-[max(0.75rem,var(--safe-bottom))] left-1/2 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap rounded-full bg-slate-900/90 px-2.5 py-1.5 text-xs text-white shadow-xl backdrop-blur sm:gap-2 sm:px-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="font-mono">
-              {activeH + 1}.{activeV + 1} ({flatSlides.length})
+            <button
+              type="button"
+              onClick={() => {
+                if (activeFragment > 0) setActiveFragment((f) => f - 1);
+                else {
+                  const prev = flatSlides[Math.max(0, activeFlatIndex - 1)];
+                  if (prev) {
+                    selectHV(prev.h, prev.v);
+                    setActiveFragment(getMaxFragmentStep(prev.slide));
+                  }
+                }
+              }}
+              aria-label="Previous slide"
+              className="rounded-full p-1 hover:bg-slate-700"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="font-mono text-[11px] sm:text-xs">
+              {activeH + 1}.{activeV + 1}/{flatSlides.length}
               {getMaxFragmentStep(currentSlideNode) > 0
-                ? ` • Step ${activeFragment}/${getMaxFragmentStep(currentSlideNode)}`
+                ? ` • ${activeFragment}/${getMaxFragmentStep(currentSlideNode)}`
                 : ""}
             </span>
-            {showMode === "kiosk" && <span className="text-sky-300">Kiosk Auto</span>}
+            <button
+              type="button"
+              onClick={() => {
+                const maxF = getMaxFragmentStep(currentSlideNode);
+                if (activeFragment < maxF) setActiveFragment((f) => f + 1);
+                else {
+                  const next = flatSlides[Math.min(flatSlides.length - 1, activeFlatIndex + 1)];
+                  if (next) selectHV(next.h, next.v);
+                }
+              }}
+              aria-label="Next slide"
+              className="rounded-full p-1 hover:bg-slate-700"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            {showMode === "kiosk" && <span className="hidden text-sky-300 sm:inline">Kiosk Auto</span>}
             <button
               type="button"
               onClick={() => setShowOverview((o) => !o)}
-              className="rounded px-2 py-0.5 hover:bg-slate-700"
+              className="rounded px-2 py-1 hover:bg-slate-700"
             >
-              Overview (O)
+              {isPhone ? "Grid" : "Overview (O)"}
             </button>
             <button
               type="button"
               onClick={() => setShowJumpModal(true)}
-              className="rounded px-2 py-0.5 hover:bg-slate-700"
+              className="hidden rounded px-2 py-1 hover:bg-slate-700 sm:inline-flex"
             >
               Jump (G)
             </button>
             <button
               type="button"
               onClick={() => setShowBlackout((b) => (b === "black" ? "none" : "black"))}
-              className="rounded px-2 py-0.5 hover:bg-slate-700"
+              className="rounded px-2 py-1 hover:bg-slate-700"
             >
-              Black (B)
+              {isPhone ? "Black" : "Black (B)"}
             </button>
             <button
               type="button"
               onClick={() => setShowMode("off")}
-              className="rounded bg-rose-600 px-2.5 py-0.5 hover:bg-rose-500"
+              className="rounded bg-rose-600 px-2.5 py-1 hover:bg-rose-500"
             >
-              Exit (Esc)
+              {isPhone ? "Exit" : "Exit (Esc)"}
             </button>
           </div>
         </div>

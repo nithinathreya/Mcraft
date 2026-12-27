@@ -1,5 +1,12 @@
 import { create } from "zustand";
 import i18n, { applyLanguageDirection } from "@/i18n/config";
+import type {
+  ActiveUserSession,
+  AppTransportMode,
+  LanClientStatus,
+  OrganizationProfile,
+  SchoolLanHostStatus,
+} from "@/lib/types";
 
 export type EomsTabId =
   | "readiness"
@@ -15,6 +22,7 @@ export type ModuleId =
   | "attendance"
   | "timetable"
   | "calendar"
+  | "staff-collab"
   | "study-plan"
   | "prepare-notes"
   | "mindmap"
@@ -106,6 +114,29 @@ interface AppStoreState {
   setActiveClassId: (id: string) => void;
   eomsActiveTab: EomsTabId;
   setEomsActiveTab: (tab: EomsTabId) => void;
+  // In-memory ONLY per DPDP Act 2023 (never persisted to localStorage)
+  activeSession: ActiveUserSession | null;
+  setActiveSession: (session: ActiveUserSession | null) => void;
+  organizationProfile: OrganizationProfile | null;
+  setOrganizationProfile: (org: OrganizationProfile | null) => void;
+  setupCompleted: boolean;
+  setSetupCompleted: (done: boolean) => void;
+  needsLegacyMigration: boolean;
+  setNeedsLegacyMigration: (needed: boolean) => void;
+  requireProfileLoginOnLaunch: boolean;
+  setRequireProfileLoginOnLaunch: (req: boolean) => void;
+  // School LAN Wi-Fi Multi-Teacher state (in-memory ONLY — zero PII in localStorage)
+  transportMode: AppTransportMode;
+  setTransportMode: (mode: AppTransportMode) => void;
+  lanHost: SchoolLanHostStatus | null;
+  setLanHostStatus: (status: SchoolLanHostStatus | null) => void;
+  lanClient: LanClientStatus | null;
+  setLanClientStatus: (status: LanClientStatus | null) => void;
+  lanSyncRevisions: Record<string, number>;
+  bumpLanSyncRevision: (scope: string) => void;
+  lanNotice: string | null;
+  setLanNotice: (notice: string | null) => void;
+  disconnectLanClient: (notice?: string | null) => void;
 }
 
 export const useAppStore = create<AppStoreState>((set) => ({
@@ -150,4 +181,39 @@ export const useAppStore = create<AppStoreState>((set) => ({
   },
   eomsActiveTab: "readiness",
   setEomsActiveTab: (eomsActiveTab) => set({ eomsActiveTab }),
+  activeSession: null,
+  setActiveSession: (activeSession) => set({ activeSession }),
+  organizationProfile: null,
+  setOrganizationProfile: (organizationProfile) => set({ organizationProfile }),
+  setupCompleted: true,
+  setSetupCompleted: (setupCompleted) => set({ setupCompleted }),
+  needsLegacyMigration: false,
+  setNeedsLegacyMigration: (needsLegacyMigration) => set({ needsLegacyMigration }),
+  requireProfileLoginOnLaunch: false,
+  setRequireProfileLoginOnLaunch: (requireProfileLoginOnLaunch) =>
+    set({ requireProfileLoginOnLaunch }),
+  transportMode: "local_tauri",
+  setTransportMode: (transportMode) => set({ transportMode }),
+  lanHost: null,
+  setLanHostStatus: (lanHost) => set({ lanHost }),
+  lanClient: null,
+  setLanClientStatus: (lanClient) => set({ lanClient }),
+  lanSyncRevisions: {},
+  bumpLanSyncRevision: (scope) =>
+    set((s) => ({
+      lanSyncRevisions: {
+        ...s.lanSyncRevisions,
+        [scope]: (s.lanSyncRevisions[scope] ?? 0) + 1,
+        all: (s.lanSyncRevisions.all ?? 0) + 1,
+      },
+    })),
+  lanNotice: null,
+  setLanNotice: (lanNotice) => set({ lanNotice }),
+  disconnectLanClient: (notice) =>
+    set((s) => ({
+      lanClient: null,
+      activeSession: null,
+      lanNotice: notice ?? s.lanNotice,
+      transportMode: s.transportMode === "lan_desktop_client" ? "local_tauri" : s.transportMode,
+    })),
 }));

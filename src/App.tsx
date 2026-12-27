@@ -1,10 +1,16 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
-import { Lock, ShieldCheck, Loader2 } from "lucide-react";
+import { Lock, Loader2, Wifi } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { StartupSplash, type StartupPhase } from "@/components/layout/StartupSplash";
 import { DashboardView } from "@/modules/dashboard/DashboardView";
+import { SetupWizard } from "@/modules/onboarding/SetupWizard";
+import { ProfileSignInScreen } from "@/modules/onboarding/ProfileSignInScreen";
+import { ForcePinChangeModal } from "@/modules/onboarding/ForcePinChangeModal";
+import { LanConnectView } from "@/modules/auth/LanConnectView";
 import { useAppStore } from "@/store/appStore";
+import { canAccessModule } from "@/lib/rbac";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import type { BootstrapAuthState, UserProfilePublic } from "@/lib/types";
 
 const CoursesView = lazy(() =>
   import("@/modules/courses/CoursesView").then((m) => ({ default: m.CoursesView }))
@@ -18,6 +24,11 @@ const TimetableView = lazy(() =>
 const AcademicCalendarView = lazy(() =>
   import("@/modules/calendar/AcademicCalendarView").then((m) => ({
     default: m.AcademicCalendarView,
+  }))
+);
+const StaffCollabView = lazy(() =>
+  import("@/modules/staff-collab/StaffCollabView").then((m) => ({
+    default: m.StaffCollabView,
   }))
 );
 const StudyPlanView = lazy(() =>
@@ -65,14 +76,38 @@ const SettingsView = lazy(() =>
 );
 
 export default function App() {
-  const { activeModule, vaultUnlocked, setVaultUnlocked } = useAppStore();
+  const {
+    activeModule,
+    setActiveModule,
+    vaultUnlocked,
+    setVaultUnlocked,
+    activeSession,
+    setActiveSession,
+    organizationProfile,
+    setOrganizationProfile,
+    setupCompleted,
+    setSetupCompleted,
+    needsLegacyMigration,
+    setNeedsLegacyMigration,
+    setRequireProfileLoginOnLaunch,
+    transportMode,
+    setTransportMode,
+    lanClient,
+  } = useAppStore();
+  const [showLanConnect, setShowLanConnect] = useState(false);
+  const [browserLanInfo, setBrowserLanInfo] = useState<{
+    school_name: string;
+    host_ip: string;
+    port: number;
+  } | null>(null);
   const urlParams =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   const isPresenterWindow = urlParams?.get("presenter") === "1";
   const [checkingVault, setCheckingVault] = useState(isTauriRuntime());
+  const [browserLanReady, setBrowserLanReady] = useState(isTauriRuntime());
   const [vaultInitialized, setVaultInitialized] = useState(true);
+  const [availableProfiles, setAvailableProfiles] = useState<UserProfilePublic[]>([]);
   const [passInput, setPassInput] = useState("");
-  const [useKeychain, setUseKeychain] = useState(true);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -86,6 +121,32 @@ export default function App() {
     setDashboardReady(true);
   }, []);
 
+  const applyBootstrapAuth = useCallback(
+    (auth: BootstrapAuthState) => {
+      setVaultInitialized(auth.vault_initialized);
+      setVaultUnlocked(auth.vault_unlocked);
+      setSetupCompleted(auth.setup_completed);
+      setNeedsLegacyMigration(auth.needs_legacy_migration);
+      setOrganizationProfile(auth.organization_profile);
+      setActiveSession(auth.active_session);
+      setAvailableProfiles(auth.available_profiles);
+      setRequireProfileLoginOnLaunch(auth.require_profile_login_on_launch);
+    },
+    [
+      setActiveSession,
+      setNeedsLegacyMigration,
+      setOrganizationProfile,
+      setRequireProfileLoginOnLaunch,
+      setSetupCompleted,
+      setVaultUnlocked,
+    ]
+  );
+
+  const refreshBootstrapAuth = useCallback(async () => {
+    const auth = await tauriApi.getBootstrapAuthState();
+    applyBootstrapAuth(auth);
+  }, [applyBootstrapAuth]);
+
   useEffect(() => {
     if (isPresenterWindow) return;
     const minTimer = window.setTimeout(() => setMinSplashElapsed(true), 650);
@@ -93,13 +154,54 @@ export default function App() {
   }, [isPresenterWindow]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime()) {
+      (async () => {
+        const lanMode = await tauriApi.detectBrowserLanMode();
+        if (lanMode) {
+          setBrowserLanInfo({
+            school_name: lanMode.school_name,
+            host_ip: lanMode.host_ip,
+            port: lanMode.port,
+          });
+          setTransportMode("lan_browser_client");
+          setVaultInitialized(true);
+          setVaultUnlocked(true);
+          setSetupCompleted(true);
+          const existing = await tauriApi.browserLanCheckSession();
+          if (existing) {
+            setOrganizationProfile({
+              school_name: existing.school_name,
+              institution_type: "school_k12",
+              board_code: "CBSE",
+              region_code: "CENTRAL",
+              academic_calendar: "april_march",
+              academic_year: "2026-2027",
+              attendance_threshold: 75,
+            });
+            setActiveSession(existing.user);
+          } else {
+            setActiveSession(null);
+          }
+          setCheckingVault(false);
+          setBrowserLanReady(true);
+          return;
+        }
+        setBrowserLanReady(true);
+        tauriApi
+          .getBootstrapAuthState()
+          .then(applyBootstrapAuth)
+          .catch(() => {});
+      })();
+      return;
+    }
     (async () => {
       try {
         const status = await tauriApi.autoUnlockVault();
         setVaultInitialized(status.initialized);
         if (status.unlocked) {
           setVaultUnlocked(true);
+          const auth = await tauriApi.getBootstrapAuthState();
+          applyBootstrapAuth(auth);
         }
       } catch (err) {
         setVaultError(err instanceof Error ? err.message : String(err));
@@ -107,15 +209,38 @@ export default function App() {
         setCheckingVault(false);
       }
     })();
-  }, [setVaultUnlocked]);
+  }, [applyBootstrapAuth, setVaultUnlocked, setTransportMode, setOrganizationProfile, setActiveSession, setSetupCompleted]);
 
-  // If the vault needs manual unlock after checking, smoothly reveal the lock screen
+  // Refresh available profiles when user signs out to Profile Sign-In screen (local mode only)
+  useEffect(() => {
+    if (transportMode === "local_tauri" && vaultUnlocked && setupCompleted && !activeSession) {
+      refreshBootstrapAuth().catch(() => {});
+    }
+  }, [transportMode, vaultUnlocked, setupCompleted, activeSession, refreshBootstrapAuth]);
+
+  // Route guard: redirect away from forbidden modules
+  useEffect(() => {
+    if (activeSession && !canAccessModule(activeSession, activeModule)) {
+      setActiveModule("dashboard");
+    }
+  }, [activeSession, activeModule, setActiveModule]);
+
+  // Dismiss splash promptly for non-dashboard pre-workspace screens (fresh wizard, lock, profile picker)
   useEffect(() => {
     if (isPresenterWindow || splashDismissed) return;
-    if (!checkingVault && !vaultUnlocked && minSplashElapsed) {
+    const needsGateScreen = !vaultUnlocked || !setupCompleted || !activeSession;
+    if (!checkingVault && needsGateScreen && minSplashElapsed) {
       setSplashDismissed(true);
     }
-  }, [isPresenterWindow, splashDismissed, checkingVault, vaultUnlocked, minSplashElapsed]);
+  }, [
+    isPresenterWindow,
+    splashDismissed,
+    checkingVault,
+    vaultUnlocked,
+    setupCompleted,
+    activeSession,
+    minSplashElapsed,
+  ]);
 
   // Safety timeout so the startup splash can never hang on an unexpected dashboard error
   useEffect(() => {
@@ -124,9 +249,18 @@ export default function App() {
     return () => window.clearTimeout(safety);
   }, [isPresenterWindow, splashDismissed, checkingVault, vaultUnlocked]);
 
-  // Once vault is unlocked and dashboard is hydrated (and minimum display elapsed), animate bar to 100% and fade out
+  // Once unlocked, setup completed, signed in, and dashboard hydrated, animate bar to 100% and fade out
   useEffect(() => {
-    if (isPresenterWindow || splashDismissed || checkingVault || !vaultUnlocked) return;
+    if (
+      isPresenterWindow ||
+      splashDismissed ||
+      checkingVault ||
+      !vaultUnlocked ||
+      !setupCompleted ||
+      !activeSession
+    ) {
+      return;
+    }
     if (!minSplashElapsed) return;
     if (!dashboardReady && activeModule === "dashboard") return;
     setSplashReadyToExit(true);
@@ -140,6 +274,8 @@ export default function App() {
     splashDismissed,
     checkingVault,
     vaultUnlocked,
+    setupCompleted,
+    activeSession,
     minSplashElapsed,
     dashboardReady,
     activeModule,
@@ -159,24 +295,11 @@ export default function App() {
     setVaultError(null);
     setSubmitting(true);
     try {
-      if (!vaultInitialized) {
-        if (passInput.length < 8) {
-          setVaultError("Master passphrase must be at least 8 characters.");
-          setSubmitting(false);
-          return;
-        }
-        const res = await tauriApi.initVault(passInput, useKeychain);
-        if (res.unlocked) {
-          setVaultInitialized(true);
-          setVaultUnlocked(true);
-          setPassInput("");
-        }
-      } else {
-        const res = await tauriApi.unlockVault(passInput || undefined);
-        if (res.unlocked) {
-          setVaultUnlocked(true);
-          setPassInput("");
-        }
+      const res = await tauriApi.unlockVault(passInput || undefined);
+      if (res.unlocked) {
+        setVaultUnlocked(true);
+        setPassInput("");
+        await refreshBootstrapAuth();
       }
     } catch (err: unknown) {
       const msg =
@@ -189,32 +312,20 @@ export default function App() {
     }
   };
 
-  const handleQuickStart = async () => {
-    setVaultError(null);
-    setSubmitting(true);
-    try {
-      const res = await tauriApi.initVault("mcraft-local-vault", true);
-      if (res.unlocked) {
-        setVaultInitialized(true);
-        setVaultUnlocked(true);
-      }
-    } catch (err: unknown) {
-      const msg =
-        typeof err === "object" && err !== null && "message" in err
-          ? String((err as { message: string }).message)
-          : String(err);
-      setVaultError(msg);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const renderContent = () => {
     if (isPresenterWindow) {
+      if (!browserLanReady) {
+        return (
+          <div className="flex h-[100dvh] items-center justify-center bg-slate-950 text-xs text-slate-300">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            Connecting to School LAN…
+          </div>
+        );
+      }
       return (
         <Suspense
           fallback={
-            <div className="flex h-screen items-center justify-center bg-slate-950 text-xs text-slate-300">
+            <div className="flex h-[100dvh] items-center justify-center bg-slate-950 text-xs text-slate-300">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               Launching Presenter View…
             </div>
@@ -229,19 +340,87 @@ export default function App() {
     }
 
     if (checkingVault) {
-      return <div className="h-screen w-screen bg-[var(--bg-canvas)]" />;
+      return <div className="h-[100dvh] w-full bg-[var(--bg-canvas)]" />;
     }
 
-    if (!vaultUnlocked) {
+    // Zero-install Browser LAN Client mode (served from Host PC port 8421)
+    if (transportMode === "lan_browser_client" && !activeSession) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-6">
+        <LanConnectView
+          mode="browser_client"
+          browserSchoolName={browserLanInfo?.school_name}
+          browserHostIp={browserLanInfo?.host_ip}
+          browserPort={browserLanInfo?.port}
+          onConnected={(sess) => {
+            setActiveSession(sess);
+            setActiveModule("dashboard");
+            setEnterRevealed(true);
+          }}
+        />
+      );
+    }
+
+    // Teacher Desktop LAN Client Connect Flow (available before or after local vault init)
+    if (showLanConnect && !lanClient?.connected) {
+      return (
+        <LanConnectView
+          mode="desktop_client"
+          onConnected={(sess, schoolName) => {
+            setOrganizationProfile({
+              school_name: schoolName,
+              institution_type: "school_k12",
+              board_code: "CBSE",
+              region_code: "CENTRAL",
+              academic_calendar: "april_march",
+              academic_year: "2026-2027",
+              attendance_threshold: 75,
+            });
+            setActiveSession(sess);
+            setShowLanConnect(false);
+            setActiveModule("dashboard");
+            setEnterRevealed(true);
+          }}
+          onCancel={() => setShowLanConnect(false)}
+        />
+      );
+    }
+
+    if (!vaultInitialized && !lanClient?.connected) {
+      return (
+        <div className="relative">
+          <SetupWizard
+            mode="fresh"
+            onVaultInitialized={() => {
+              setVaultInitialized(true);
+              setVaultUnlocked(true);
+              setSetupCompleted(false);
+            }}
+            onCompleted={(auth) => {
+              applyBootstrapAuth(auth);
+              setActiveModule("dashboard");
+              setEnterRevealed(true);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setShowLanConnect(true)}
+            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-primary)] shadow-[var(--shadow-md)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-active)]"
+          >
+            <Wifi className="h-3.5 w-3.5" />
+            Connect to School Wi-Fi (Teacher)
+          </button>
+        </div>
+      );
+    }
+
+    if (!vaultUnlocked && !lanClient?.connected) {
+      return (
+        <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[var(--bg-canvas)] p-3 sm:p-6">
           <div className="glass-panel w-full max-w-md rounded-[var(--radius-xl)] p-7 shadow-[var(--shadow-float)]">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-active)] text-[var(--accent-primary)]">
-              {vaultInitialized ? <Lock className="h-5 w-5" /> : <ShieldCheck className="h-5 w-5" />}
+              <Lock className="h-5 w-5" />
             </div>
-            <h1 className="mt-4 text-center text-lg font-semibold">
-              {vaultInitialized ? "MCraft Vault Locked" : "Create MCraft Encrypted Vault"}
-            </h1>
+            <h1 className="mt-4 text-center text-lg font-semibold">MCraft Vault Locked</h1>
             <p className="mt-1 text-center text-xs text-[var(--text-secondary)]">
               SQLCipher AES-256 Encrypted Teacher Workspace • 100% Local
             </p>
@@ -257,120 +436,140 @@ export default function App() {
                 type="password"
                 value={passInput}
                 onChange={(e) => setPassInput(e.target.value)}
-                placeholder={
-                  vaultInitialized
-                    ? "Enter Master Passphrase"
-                    : "Create Master Passphrase (min 8 chars)"
-                }
+                placeholder="Enter Master Passphrase"
                 className="w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm focus:border-[var(--border-focus)] focus:outline-none"
               />
-
-              {!vaultInitialized && (
-                <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={useKeychain}
-                    onChange={(e) => setUseKeychain(e.target.checked)}
-                  />
-                  Remember key in macOS Keychain for 1-click unlock
-                </label>
-              )}
 
               <button
                 type="submit"
                 disabled={submitting}
                 className="w-full rounded-[var(--radius-md)] bg-[var(--accent-primary)] py-2 text-sm font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
               >
-                {submitting
-                  ? "Opening Vault…"
-                  : vaultInitialized
-                  ? "Unlock Vault"
-                  : "Initialize & Open Vault"}
+                {submitting ? "Opening Vault…" : "Unlock Vault"}
               </button>
             </form>
 
-            {!vaultInitialized ? (
-              <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
+            <div className="mt-3 border-t border-[var(--border-subtle)] pt-3 text-center">
+              <button
+                type="button"
+                onClick={() => setShowLanConnect(true)}
+                className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-canvas)] py-2 text-xs font-semibold text-[var(--accent-primary)] hover:border-[var(--accent-primary)] hover:bg-[var(--bg-active)]"
+              >
+                <Wifi className="h-3.5 w-3.5" />
+                Connect to School Wi-Fi (Teacher)
+              </button>
+              {!confirmReset ? (
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={handleQuickStart}
-                  className="w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onClick={() => setConfirmReset(true)}
+                  className="text-xs text-[var(--text-secondary)] underline hover:text-[var(--text-primary)]"
                 >
-                  Quick Start (Auto-Setup with OS Keychain)
+                  Forgot passphrase or Keychain changed? Reset Local Vault
                 </button>
-              </div>
-            ) : (
-              <div className="mt-3 border-t border-[var(--border-subtle)] pt-3 text-center">
-                {!confirmReset ? (
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => setConfirmReset(true)}
-                    className="text-xs text-[var(--text-secondary)] underline hover:text-[var(--text-primary)]"
-                  >
-                    Forgot passphrase or Keychain changed? Reset Local Vault
-                  </button>
-                ) : (
-                  <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 text-left">
-                    <p className="text-xs text-[var(--status-danger)]">
-                      This clears the local encrypted vault database so you can start fresh.
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={async () => {
-                          setSubmitting(true);
-                          setVaultError(null);
-                          try {
-                            await tauriApi.resetVault();
-                            setVaultInitialized(false);
-                            setConfirmReset(false);
-                            setPassInput("");
-                          } catch (err) {
-                            setVaultError(err instanceof Error ? err.message : String(err));
-                          } finally {
-                            setSubmitting(false);
-                          }
-                        }}
-                        className="flex-1 rounded-[var(--radius-sm)] bg-[var(--status-danger)] px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
-                      >
-                        Confirm Reset
-                      </button>
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => setConfirmReset(false)}
-                        className="flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
+              ) : (
+                <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 text-left">
+                  <p className="text-xs text-[var(--status-danger)]">
+                    This clears the local encrypted vault database so you can start fresh.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={async () => {
+                        setSubmitting(true);
+                        setVaultError(null);
+                        try {
+                          await tauriApi.resetVault();
+                          setVaultInitialized(false);
+                          setSetupCompleted(false);
+                          setActiveSession(null);
+                          setConfirmReset(false);
+                          setPassInput("");
+                        } catch (err) {
+                          setVaultError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      }}
+                      className="flex-1 rounded-[var(--radius-sm)] bg-[var(--status-danger)] px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
+                    >
+                      Confirm Reset
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => setConfirmReset(false)}
+                      className="flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                    >
+                      Cancel
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       );
     }
 
+    if (!setupCompleted) {
+      return (
+        <SetupWizard
+          mode="post_vault"
+          initialOrg={organizationProfile}
+          needsLegacyMigration={needsLegacyMigration}
+          onCompleted={(auth) => {
+            applyBootstrapAuth(auth);
+            setActiveModule("dashboard");
+            setEnterRevealed(true);
+          }}
+        />
+      );
+    }
+
+    if (!activeSession) {
+      return (
+        <ProfileSignInScreen
+          organization={organizationProfile}
+          profiles={availableProfiles}
+          onSignedIn={(sess) => {
+            setActiveSession(sess);
+            setActiveModule("dashboard");
+            setEnterRevealed(true);
+          }}
+          onLockVault={async () => {
+            await tauriApi.lockVault().catch(() => {});
+            setActiveSession(null);
+            setVaultUnlocked(false);
+          }}
+        />
+      );
+    }
+
     return (
-      <AppShell>
-        <div className={enterRevealed && activeModule === "dashboard" ? "mcraft-dashboard-enter" : ""}>
-          <Suspense
-            fallback={
-              <div className="flex h-64 items-center justify-center text-xs text-[var(--text-secondary)]">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent-primary)]" />
-                Loading module…
-              </div>
-            }
-          >
-            {renderModule()}
-          </Suspense>
-        </div>
-      </AppShell>
+      <>
+        <AppShell>
+          <div className={enterRevealed && activeModule === "dashboard" ? "mcraft-dashboard-enter" : ""}>
+            <Suspense
+              fallback={
+                <div className="flex h-64 items-center justify-center text-xs text-[var(--text-secondary)]">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent-primary)]" />
+                  Loading module…
+                </div>
+              }
+            >
+              {renderModule()}
+            </Suspense>
+          </div>
+        </AppShell>
+        {activeSession.must_change_pin && (
+          <ForcePinChangeModal
+            session={activeSession}
+            onUpdated={(next) => setActiveSession(next)}
+          />
+        )}
+      </>
     );
   };
 
@@ -386,6 +585,8 @@ export default function App() {
         return <TimetableView />;
       case "calendar":
         return <AcademicCalendarView />;
+      case "staff-collab":
+        return <StaffCollabView />;
       case "study-plan":
         return <StudyPlanView />;
       case "prepare-notes":

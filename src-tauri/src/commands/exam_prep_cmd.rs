@@ -25,9 +25,13 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 
+pub(crate) fn list_indian_exam_boards_lan_core() -> Result<Vec<IndianExamBoardSpec>, AppError> {
+    Ok(list_all_indian_exam_boards())
+}
+
 #[tauri::command]
 pub fn list_indian_exam_boards() -> Result<Vec<IndianExamBoardSpec>, AppError> {
-    Ok(list_all_indian_exam_boards())
+    crate::commands::exam_prep_cmd::list_indian_exam_boards_lan_core()
 }
 
 #[tauri::command]
@@ -102,14 +106,7 @@ pub fn list_pyq_papers(
     })
 }
 
-#[tauri::command]
-pub async fn sync_official_pyq_index(
-    state: State<'_, AppState>,
-    board_code: String,
-    grade_or_exam: String,
-    from_year: Option<u32>,
-    to_year: Option<u32>,
-) -> Result<PyqSyncResult, AppError> {
+pub(crate) async fn sync_official_pyq_index_lan_core(state: &AppState, board_code: String, grade_or_exam: String, from_year: Option<u32>, to_year: Option<u32>) -> Result<PyqSyncResult, AppError> {
     let board_upper = board_code.trim().to_ascii_uppercase();
     let exam_upper = grade_or_exam.trim().to_ascii_uppercase();
     let spec = find_board(&board_upper);
@@ -201,6 +198,17 @@ pub async fn sync_official_pyq_index(
     })
 }
 
+#[tauri::command]
+pub async fn sync_official_pyq_index(
+    state: State<'_, AppState>,
+    board_code: String,
+    grade_or_exam: String,
+    from_year: Option<u32>,
+    to_year: Option<u32>,
+) -> Result<PyqSyncResult, AppError> {
+    crate::commands::exam_prep_cmd::sync_official_pyq_index_lan_core(&state, board_code, grade_or_exam, from_year, to_year).await
+}
+
 fn extract_pdf_text_lossy(path: &str, lang: &str) -> String {
     let raw = match lopdf::Document::load(path) {
         Ok(doc) => {
@@ -214,14 +222,7 @@ fn extract_pdf_text_lossy(path: &str, lang: &str) -> String {
 
 /// Fetches direct PDFs from `https://github.com/Shabber10/ALL-PYQ-Papers`
 /// (paired Question Paper + Solution PDFs for CBSE, ICSE, JEE Main/Adv, NEET UG, and State Boards).
-#[tauri::command]
-pub async fn sync_github_pyq_index(
-    state: State<'_, AppState>,
-    board_code: String,
-    grade_or_exam: String,
-    from_year: Option<u32>,
-    to_year: Option<u32>,
-) -> Result<PyqSyncResult, AppError> {
+pub(crate) async fn sync_github_pyq_index_lan_core(state: &AppState, board_code: String, grade_or_exam: String, from_year: Option<u32>, to_year: Option<u32>) -> Result<PyqSyncResult, AppError> {
     let board_upper = board_code.trim().to_ascii_uppercase();
     let exam_upper = grade_or_exam.trim().to_ascii_uppercase();
     let hi = to_year.unwrap_or_else(|| chrono::Datelike::year(&Utc::now()) as u32);
@@ -263,6 +264,17 @@ pub async fn sync_github_pyq_index(
         warning: (discovered_count == 0)
             .then(|| "No GitHub PDFs matched this board/year range.".to_string()),
     })
+}
+
+#[tauri::command]
+pub async fn sync_github_pyq_index(
+    state: State<'_, AppState>,
+    board_code: String,
+    grade_or_exam: String,
+    from_year: Option<u32>,
+    to_year: Option<u32>,
+) -> Result<PyqSyncResult, AppError> {
+    crate::commands::exam_prep_cmd::sync_github_pyq_index_lan_core(&state, board_code, grade_or_exam, from_year, to_year).await
 }
 
 #[tauri::command]
@@ -321,11 +333,7 @@ pub fn import_pyq_pdf_pair(
     })
 }
 
-#[tauri::command]
-pub async fn one_click_generate_exam_paper(
-    state: State<'_, AppState>,
-    request: GenerateExamPaperRequest,
-) -> Result<JsonDocument<GeneratedPaperRecord>, AppError> {
+pub(crate) async fn one_click_generate_exam_paper_lan_core(state: &AppState, request: GenerateExamPaperRequest) -> Result<JsonDocument<GeneratedPaperRecord>, AppError> {
     let pool_arc = state.pool.clone();
     tokio::task::spawn_blocking(move || {
         let doc_id = format!("gen_paper_{}", Uuid::new_v4().simple());
@@ -538,6 +546,14 @@ pub async fn one_click_generate_exam_paper(
 }
 
 #[tauri::command]
+pub async fn one_click_generate_exam_paper(
+    state: State<'_, AppState>,
+    request: GenerateExamPaperRequest,
+) -> Result<JsonDocument<GeneratedPaperRecord>, AppError> {
+    crate::commands::exam_prep_cmd::one_click_generate_exam_paper_lan_core(&state, request).await
+}
+
+#[tauri::command]
 pub fn export_generated_paper_pdfs(
     state: State<'_, AppState>,
     paper_id: String,
@@ -607,12 +623,7 @@ pub fn delete_generated_exam_paper(
 
 /// Removes a single question from a generated exam paper, updates marks & answer key,
 /// and deletes it from `Table::Questions` if it was a generated variant.
-#[tauri::command]
-pub fn remove_question_from_generated_paper(
-    state: State<'_, AppState>,
-    paper_id: String,
-    question_id: String,
-) -> Result<JsonDocument<GeneratedPaperRecord>, AppError> {
+pub(crate) fn remove_question_from_generated_paper_lan_core(state: &AppState, paper_id: String, question_id: String) -> Result<JsonDocument<GeneratedPaperRecord>, AppError> {
     state.with_pool(|pool| {
         let mut doc = get_json::<GeneratedPaperRecord>(pool, Table::GeneratedExamPapers, &paper_id)?
             .ok_or_else(|| AppError::NotFound("Generated paper not found".into()))?;
@@ -653,14 +664,19 @@ pub fn remove_question_from_generated_paper(
     })
 }
 
+#[tauri::command]
+pub fn remove_question_from_generated_paper(
+    state: State<'_, AppState>,
+    paper_id: String,
+    question_id: String,
+) -> Result<JsonDocument<GeneratedPaperRecord>, AppError> {
+    crate::commands::exam_prep_cmd::remove_question_from_generated_paper_lan_core(&state, paper_id, question_id)
+}
+
 /// Copies a generated Exam Prep paper and its questions into Test Maker (`Table::Questions`
 /// without the `pyq_json_` prefix + `Table::TestsExams`) preserving sections, marks, and keys.
 /// Returns the created/updated `test_id`.
-#[tauri::command]
-pub fn send_exam_paper_to_test_maker(
-    state: State<'_, AppState>,
-    paper_id: String,
-) -> Result<String, AppError> {
+pub(crate) fn send_exam_paper_to_test_maker_lan_core(state: &AppState, paper_id: String) -> Result<String, AppError> {
     state.with_pool(|pool| {
         let mut doc = get_json::<GeneratedPaperRecord>(pool, Table::GeneratedExamPapers, &paper_id)?
             .ok_or_else(|| AppError::NotFound("Generated paper not found".into()))?;
@@ -787,6 +803,14 @@ pub fn send_exam_paper_to_test_maker(
     })
 }
 
+#[tauri::command]
+pub fn send_exam_paper_to_test_maker(
+    state: State<'_, AppState>,
+    paper_id: String,
+) -> Result<String, AppError> {
+    crate::commands::exam_prep_cmd::send_exam_paper_to_test_maker_lan_core(&state, paper_id)
+}
+
 /// Opens an official board/exam portal, question paper, or answer key URL
 /// directly inside an in-app MCraft Webview window (bypasses iframe X-Frame-Options).
 #[tauri::command]
@@ -899,13 +923,7 @@ fn clean_pyq_pdf_for_display(src: &PathBuf, clean_dst: &PathBuf) -> (PathBuf, bo
 /// PDF link from an official HTML portal), caches it locally in `pyq_vault/`, parses the
 /// questions/answer keys into `Table::Questions` for the One-Click Exam Paper Generator,
 /// and returns a base64 `data:application/pdf` URL for immediate in-app viewing.
-#[tauri::command]
-pub async fn fetch_pyq_pdf_and_ingest(
-    state: State<'_, AppState>,
-    paper_id: String,
-    pdf_url: Option<String>,
-    kind: String,
-) -> Result<FetchedPyqPdfResult, AppError> {
+pub(crate) async fn fetch_pyq_pdf_and_ingest_lan_core(state: &AppState, paper_id: String, pdf_url: Option<String>, kind: String) -> Result<FetchedPyqPdfResult, AppError> {
     let doc = state.with_pool(|pool| {
         get_json::<PyqPaperPayload>(pool, Table::PyqPapers, &paper_id)?
             .ok_or_else(|| AppError::NotFound("PYQ paper record not found".into()))
@@ -1023,14 +1041,19 @@ pub async fn fetch_pyq_pdf_and_ingest(
     })
 }
 
-/// Reads a previously fetched PYQ PDF from the local vault as a data URL for instant offline viewing.
-/// Prefers the watermark-cleaned copy when available.
 #[tauri::command]
-pub fn read_pyq_pdf_data_url(
+pub async fn fetch_pyq_pdf_and_ingest(
     state: State<'_, AppState>,
     paper_id: String,
+    pdf_url: Option<String>,
     kind: String,
-) -> Result<String, AppError> {
+) -> Result<FetchedPyqPdfResult, AppError> {
+    crate::commands::exam_prep_cmd::fetch_pyq_pdf_and_ingest_lan_core(&state, paper_id, pdf_url, kind).await
+}
+
+/// Reads a previously fetched PYQ PDF from the local vault as a data URL for instant offline viewing.
+/// Prefers the watermark-cleaned copy when available.
+pub(crate) fn read_pyq_pdf_data_url_lan_core(state: &AppState, paper_id: String, kind: String) -> Result<String, AppError> {
     let dest = pyq_pdf_dest_path(&state, &paper_id, &kind);
     let clean_dest = pyq_pdf_clean_path(&state, &paper_id, &kind);
     let path = if clean_dest.is_file() {
@@ -1042,4 +1065,13 @@ pub fn read_pyq_pdf_data_url(
     };
     let bytes = std::fs::read(&path)?;
     Ok(format!("data:application/pdf;base64,{}", encode_base64(&bytes)))
+}
+
+#[tauri::command]
+pub fn read_pyq_pdf_data_url(
+    state: State<'_, AppState>,
+    paper_id: String,
+    kind: String,
+) -> Result<String, AppError> {
+    crate::commands::exam_prep_cmd::read_pyq_pdf_data_url_lan_core(&state, paper_id, kind)
 }

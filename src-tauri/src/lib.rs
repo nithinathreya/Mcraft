@@ -23,6 +23,20 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("mcraft"));
             let vault_root = app_data.join("mcraft");
             let state = AppState::new(vault_root);
+            // Resolve built frontend dist/ directory for zero-install LAN browser clients.
+            let mut dist_candidates = vec![
+                std::path::PathBuf::from("dist"),
+                std::path::PathBuf::from("../dist"),
+            ];
+            if let Ok(res_dir) = app.path().resource_dir() {
+                dist_candidates.insert(0, res_dir.join("dist"));
+                dist_candidates.insert(1, res_dir);
+            }
+            if let Some(found_dist) = dist_candidates.into_iter().find(|p| p.join("index.html").exists()) {
+                if let Ok(mut guard) = state.frontend_dist_path.write() {
+                    *guard = Some(found_dist);
+                }
+            }
             let root_clone = state.vault_root.clone();
             let pool_clone = state.pool.clone();
             let done_clone = state.startup_unlock_done.clone();
@@ -438,7 +452,59 @@ pub fn run() {
             commands::mirage_ocr_cmd::run_mirage_pdf_page_ocr,
             commands::mirage_ocr_cmd::run_mirage_pdf_batch_ocr,
             commands::mirage_ocr_cmd::clear_mirage_ocr_cache,
+            // First-Run Organization Setup Wizard, Profile Sign-In & RBAC
+            commands::onboarding_rbac_cmd::get_bootstrap_auth_state,
+            commands::onboarding_rbac_cmd::complete_initial_setup,
+            commands::onboarding_rbac_cmd::sign_in_profile,
+            commands::onboarding_rbac_cmd::sign_out_profile,
+            commands::onboarding_rbac_cmd::get_active_session,
+            commands::onboarding_rbac_cmd::update_my_pin,
+            commands::onboarding_rbac_cmd::admin_upsert_staff_profile,
+            commands::onboarding_rbac_cmd::admin_delete_staff_profile,
+            commands::onboarding_rbac_cmd::admin_reset_staff_pin,
+            commands::onboarding_rbac_cmd::update_organization_profile,
+            // School LAN Wi-Fi Multi-Teacher Access (Host Admin + Desktop Client)
+            commands::school_lan_cmd::school_lan_start,
+            commands::school_lan_cmd::school_lan_stop,
+            commands::school_lan_cmd::school_lan_get_status,
+            commands::school_lan_cmd::school_lan_regenerate_join_code,
+            commands::school_lan_cmd::school_lan_revoke_session,
+            commands::school_lan_cmd::school_lan_tunnel_start,
+            commands::school_lan_cmd::school_lan_tunnel_stop,
+            commands::school_lan_cmd::school_lan_tunnel_get_status,
+            commands::school_lan_cmd::school_lan_tunnel_install_cloudflared,
+            commands::school_lan_cmd::lan_discover_hosts,
+            commands::school_lan_cmd::lan_client_probe_host,
+            commands::school_lan_cmd::lan_client_verify_join_code,
+            commands::school_lan_cmd::lan_client_login,
+            commands::school_lan_cmd::lan_client_logout,
+            commands::school_lan_cmd::lan_client_get_status,
+            commands::school_lan_cmd::lan_client_invoke,
+            commands::school_lan_cmd::lan_client_upload_file,
+            commands::school_lan_cmd::lan_client_download_file,
+            // Hybrid Cloudflare Edge (1-Click Worker + D1 + DO), Staff Collab & Cloud Folder Bridge
+            commands::cloudflare_cmd::cf_get_edge_status,
+            commands::cloudflare_cmd::cf_deploy_one_click,
+            commands::cloudflare_cmd::cf_test_edge_connection,
+            commands::cloudflare_cmd::cf_disconnect_edge,
+            commands::cloudflare_cmd::cf_publish_calendar_ics,
+            commands::cloudflare_cmd::cf_get_ws_connect_info,
+            commands::cloudflare_cmd::cf_list_channels,
+            commands::cloudflare_cmd::cf_create_channel,
+            commands::cloudflare_cmd::cf_sync_messages,
+            commands::cloudflare_cmd::cf_send_message,
+            commands::cloudflare_cmd::cf_sync_stickies,
+            commands::cloudflare_cmd::cf_upsert_sticky,
+            commands::cloudflare_cmd::cloud_bridge_detect_folders,
+            commands::cloudflare_cmd::cloud_bridge_get_status,
+            commands::cloudflare_cmd::cloud_bridge_set_folder,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MCraft application");
+        .build(tauri::generate_context!())
+        .expect("error while building MCraft application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let state = app_handle.state::<AppState>();
+                crate::engines::school_lan_host::stop_school_lan_host(&state);
+            }
+        });
 }

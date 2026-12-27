@@ -31,6 +31,8 @@ import { PeerWorkshopPanel } from "./PeerWorkshopPanel";
 import { ClassForumTab } from "./ClassForumTab";
 import { ClassroomLanModal } from "@/modules/classroom-lan/ClassroomLanModal";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
+import { useAppStore } from "@/store/appStore";
+import { filterClassesForSession, hasPermission } from "@/lib/rbac";
 import { tauriApi } from "@/lib/tauriApi";
 import type {
   BadgePayload,
@@ -72,6 +74,11 @@ interface HpcSubject {
 }
 
 export const CoursesView: React.FC = () => {
+  const { activeSession } = useAppStore();
+  const canManageClasses = hasPermission(activeSession, "manage_classes");
+  const canManageTeachers = hasPermission(activeSession, "manage_teachers");
+  const canRollover = hasPermission(activeSession, "year_rollover");
+  const canPurgeStudent = hasPermission(activeSession, "purge_student");
   const [activeTab, setActiveTab] = useState<
     | "tree"
     | "roster"
@@ -201,8 +208,9 @@ const EXTRA_SUBJECT_PRESETS = [
   });
 
   const hydrateClasses = useCallback(async () => {
-    const clsList = await tauriApi.listClasses();
-    if (clsList.length === 0) {
+    const rawList = await tauriApi.listClasses();
+    const clsList = filterClassesForSession(rawList, activeSession);
+    if (clsList.length === 0 && canManageClasses && rawList.length === 0) {
       const created = await tauriApi.upsertClass(
         {
           name: "Class 10-A",
@@ -218,9 +226,9 @@ const EXTRA_SUBJECT_PRESETS = [
       setActiveClassId(created.id);
     } else {
       setClasses(clsList);
-      setActiveClassId((prev) => (clsList.some((c) => c.id === prev) ? prev : clsList[0].id));
+      setActiveClassId((prev) => (clsList.some((c) => c.id === prev) ? prev : clsList[0]?.id ?? ""));
     }
-  }, []);
+  }, [activeSession, canManageClasses]);
 
   const loadedTabsRef = React.useRef<Record<string, Set<string>>>({});
 
@@ -478,7 +486,7 @@ const EXTRA_SUBJECT_PRESETS = [
         {/* Row 1: Class switcher + Actions + Primary Add button */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <div className="relative min-w-[165px] max-w-[260px] flex-1">
+            <div className="relative w-full max-w-[260px] flex-1 sm:min-w-[165px]">
               <button
                 type="button"
                 aria-label="Select Class"
@@ -507,7 +515,7 @@ const EXTRA_SUBJECT_PRESETS = [
                   <div className="fixed inset-0 z-20" onClick={() => setOpenFeatureMenu(null)} />
                   <div
                     role="listbox"
-                    className="absolute start-0 z-30 mt-1.5 max-h-72 w-full min-w-[220px] overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-lg"
+                    className="absolute start-0 z-30 mt-1.5 max-h-72 w-full overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-lg sm:min-w-[220px]"
                   >
                     {classes.map((c) => {
                       const isSelected = c.id === activeClassId;
@@ -541,26 +549,30 @@ const EXTRA_SUBJECT_PRESETS = [
                 </>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setNewClassOpen(true)}
-              title="New Class"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">New Class</span>
-            </button>
+            {canManageClasses && (
+              <button
+                type="button"
+                onClick={() => setNewClassOpen(true)}
+                title="New Class"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">New Class</span>
+              </button>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <div className="hidden items-center gap-1.5 lg:flex">
-              <button
-                type="button"
-                onClick={handleRollover}
-                className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
-              >
-                <CopyCheck className="h-3.5 w-3.5" /> PII-Free Rollover (2027-28)
-              </button>
+              {canRollover && (
+                <button
+                  type="button"
+                  onClick={handleRollover}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  <CopyCheck className="h-3.5 w-3.5" /> PII-Free Rollover (2027-28)
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setLanModalOpen(true)}
@@ -599,18 +611,20 @@ const EXTRA_SUBJECT_PRESETS = [
                     role="menu"
                     className="absolute end-0 z-30 mt-1.5 w-56 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-lg"
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        handleRollover();
-                        setOpenFeatureMenu(null);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-start text-xs hover:bg-[var(--bg-hover)]"
-                    >
-                      <CopyCheck className="h-3.5 w-3.5" />
-                      PII-Free Rollover (2027-28)
-                    </button>
+                    {canRollover && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleRollover();
+                          setOpenFeatureMenu(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-start text-xs hover:bg-[var(--bg-hover)]"
+                      >
+                        <CopyCheck className="h-3.5 w-3.5" />
+                        PII-Free Rollover (2027-28)
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -679,7 +693,16 @@ const EXTRA_SUBJECT_PRESETS = [
             label: "People",
             items: [
               { id: "roster", label: "Roster & APAAR/CWSN", description: "Student roster & Indian registry fields", icon: Users },
-              { id: "teachers", label: `Teachers (${teachersList.length})`, description: "Faculty profiles & weekly load limits", icon: UserPlus },
+              ...(canManageTeachers
+                ? [
+                    {
+                      id: "teachers" as const,
+                      label: `Teachers (${teachersList.length})`,
+                      description: "Faculty profiles & weekly load limits",
+                      icon: UserPlus,
+                    },
+                  ]
+                : []),
               { id: "groups", label: "Lab Batches & Houses", description: "Sections, lab groups & house teams", icon: Layers },
             ],
           },
@@ -981,12 +1004,14 @@ const EXTRA_SUBJECT_PRESETS = [
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
-                      <button
-                        onClick={() => handleDeleteStudent(s.id)}
-                        className="rounded p-1.5 text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {canPurgeStudent && (
+                        <button
+                          onClick={() => handleDeleteStudent(s.id)}
+                          className="rounded p-1.5 text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1942,7 +1967,7 @@ const EXTRA_SUBJECT_PRESETS = [
               value={newHpcSubjName}
               onChange={(e) => setNewHpcSubjName(e.target.value)}
               placeholder="Add any subject (e.g. Physics, Economics, Urdu)…"
-              className="min-w-[220px] flex-1 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
+              className="w-full flex-1 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 sm:w-auto sm:min-w-[220px]"
             />
             <datalist id="hpc-subject-presets">
               {EXTRA_SUBJECT_PRESETS.map((p) => (

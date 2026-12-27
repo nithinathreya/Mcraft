@@ -91,7 +91,7 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
       <div className="grid grid-cols-7 divide-x divide-y divide-[var(--border-subtle)]">
         {cells.map((cell) => {
           if (cell.day === null) {
-            return <div key={cell.iso} className="min-h-[82px] bg-[var(--bg-canvas)]/40" />;
+            return <div key={cell.iso} className="min-h-[48px] bg-[var(--bg-canvas)]/40 sm:min-h-[82px]" />;
           }
           const dow = new Date(year, month, cell.day).getDay();
           const isSun = dow === 0;
@@ -117,7 +117,7 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
               key={cell.iso}
               type="button"
               onClick={() => onSelectDate(cell.iso)}
-              className={`flex min-h-[82px] flex-col items-stretch p-1.5 text-left transition ${
+              className={`flex min-h-[48px] flex-col items-center p-1 text-left transition sm:min-h-[82px] sm:items-stretch sm:p-1.5 ${
                 isSelected
                   ? "bg-[var(--accent-subtle)] ring-2 ring-inset ring-[var(--accent-primary)]"
                   : isWeekend
@@ -145,7 +145,30 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
                 )}
               </div>
 
-              <div className="space-y-0.5 overflow-hidden">
+              {/* Compact dots on phone (< sm) */}
+              {dayEvents.length > 0 && (
+                <div className="mt-0.5 flex items-center justify-center gap-1 sm:hidden">
+                  {dayEvents.slice(0, 3).map((ev) => {
+                    const isGH =
+                      ev.event_type === "holiday" &&
+                      !ev.is_optional &&
+                      ev.holiday_kind !== "restricted_holiday" &&
+                      ev.holiday_kind !== "school_event" &&
+                      ev.holiday_kind !== "exam_prep";
+                    const dotCls = isGH
+                      ? "bg-rose-500"
+                      : ev.event_type === "exam"
+                        ? "bg-sky-500"
+                        : ev.is_optional || ev.holiday_kind === "restricted_holiday"
+                          ? "bg-amber-500"
+                          : "bg-emerald-500";
+                    return <span key={ev.id} className={`h-1.5 w-1.5 rounded-full ${dotCls}`} />;
+                  })}
+                </div>
+              )}
+
+              {/* Full event chips on tablet & desktop (>= sm) */}
+              <div className="hidden space-y-0.5 overflow-hidden sm:block">
                 {dayEvents.slice(0, 3).map((ev) => {
                   const isGH =
                     ev.event_type === "holiday" &&

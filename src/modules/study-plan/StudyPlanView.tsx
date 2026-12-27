@@ -252,7 +252,7 @@ export const StudyPlanView: React.FC = () => {
                   <div className="fixed inset-0 z-20" onClick={() => setPlanMenuOpen(false)} />
                   <div
                     role="listbox"
-                    className="absolute start-0 z-30 mt-1.5 max-h-72 w-full min-w-[240px] overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-lg"
+                    className="absolute start-0 z-30 mt-1.5 max-h-72 w-full overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1.5 shadow-lg sm:min-w-[240px]"
                   >
                     {plans.map((p) => {
                       const isSelected = p.id === activeId;

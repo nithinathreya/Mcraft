@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { useAppStore } from "@/store/appStore";
+import { hasPermission } from "@/lib/rbac";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import type {
   AcademicCalendarConfig,
@@ -54,6 +56,9 @@ const SAT_POLICIES = [
 ];
 
 export const AcademicCalendarView: React.FC<AcademicCalendarViewProps> = ({ classId }) => {
+  const { activeSession } = useAppStore();
+  const canManageConfig = hasPermission(activeSession, "manage_calendar_config");
+  const canManageEvents = hasPermission(activeSession, "manage_calendar_events");
   const [config, setConfig] = useState<AcademicCalendarConfig>(DEFAULT_CONFIG);
   const [events, setEvents] = useState<AcademicCalendarEvent[]>([]);
   const [summary, setSummary] = useState<WorkingDaysSummary | null>(null);
@@ -332,134 +337,152 @@ export const AcademicCalendarView: React.FC<AcademicCalendarViewProps> = ({ clas
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          {/* Academic Session Dropdown */}
-          <div className="relative">
+          {canManageConfig ? (
+            <>
+              {/* Academic Session Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === "session" ? null : "session"))}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  <span>AY {config.academic_year}</span>
+                  <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                </button>
+                {openMenu === "session" && (
+                  <>
+                    <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
+                    <div className="absolute start-0 z-30 mt-1 w-40 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg">
+                      {ACADEMIC_SESSIONS.map((s) => (
+                        <button
+                          key={s.label}
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            updateConfig({
+                              academic_year: s.label,
+                              term_start_date: s.start,
+                              term_end_date: s.end,
+                            });
+                          }}
+                          className={`flex w-full rounded px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] ${
+                            config.academic_year === s.label ? "bg-[var(--accent-subtle)] font-semibold" : ""
+                          }`}
+                        >
+                          AY {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* State / UT Jurisdiction Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === "region" ? null : "region"))}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="max-w-[160px] truncate">{selectedRegionLabel}</span>
+                  <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                </button>
+                {openMenu === "region" && (
+                  <>
+                    <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
+                    <div className="absolute start-0 z-30 mt-1 max-h-64 w-64 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg">
+                      {INDIAN_CALENDAR_REGIONS.map((r) => (
+                        <button
+                          key={r.code}
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            updateConfig({ region_code: r.code });
+                          }}
+                          className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] ${
+                            config.region_code === r.code ? "bg-[var(--accent-subtle)] font-semibold" : ""
+                          }`}
+                        >
+                          <span className="truncate">{r.label}</span>
+                          <span className="ml-2 text-[9px] uppercase text-[var(--text-muted)]">{r.category}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Saturday Policy Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === "sat" ? null : "sat"))}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  <span>{selectedSatLabel}</span>
+                  <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                </button>
+                {openMenu === "sat" && (
+                  <>
+                    <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
+                    <div className="absolute end-0 z-30 mt-1 w-44 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg">
+                      {SAT_POLICIES.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            updateConfig({ saturday_policy: p.id });
+                          }}
+                          className={`flex w-full rounded px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] ${
+                            config.saturday_policy === p.id ? "bg-[var(--accent-subtle)] font-semibold" : ""
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Sync Button */}
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={handleSyncHolidays}
+                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 font-medium text-[var(--text-on-accent)] hover:opacity-90 disabled:opacity-60"
+              >
+                {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                Sync Holidays
+              </button>
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
+                AY {config.academic_year}
+              </span>
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
+                {selectedRegionLabel}
+              </span>
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
+                {selectedSatLabel}
+              </span>
+            </div>
+          )}
+
+          {canManageEvents && (
             <button
               type="button"
-              onClick={() => setOpenMenu((m) => (m === "session" ? null : "session"))}
-              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
+              onClick={() => {
+                setEvtDate(selectedDate || new Date().toISOString().slice(0, 10));
+                setShowEventModal(true);
+              }}
+              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
             >
-              <span>AY {config.academic_year}</span>
-              <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+              <Plus className="h-3.5 w-3.5" /> Event
             </button>
-            {openMenu === "session" && (
-              <>
-                <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
-                <div className="absolute start-0 z-30 mt-1 w-40 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg">
-                  {ACADEMIC_SESSIONS.map((s) => (
-                    <button
-                      key={s.label}
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        updateConfig({
-                          academic_year: s.label,
-                          term_start_date: s.start,
-                          term_end_date: s.end,
-                        });
-                      }}
-                      className={`flex w-full rounded px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] ${
-                        config.academic_year === s.label ? "bg-[var(--accent-subtle)] font-semibold" : ""
-                      }`}
-                    >
-                      AY {s.label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* State / UT Jurisdiction Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setOpenMenu((m) => (m === "region" ? null : "region"))}
-              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
-            >
-              <span className="max-w-[160px] truncate">{selectedRegionLabel}</span>
-              <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-            </button>
-            {openMenu === "region" && (
-              <>
-                <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
-                <div className="absolute start-0 z-30 mt-1 max-h-64 w-64 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg">
-                  {INDIAN_CALENDAR_REGIONS.map((r) => (
-                    <button
-                      key={r.code}
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        updateConfig({ region_code: r.code });
-                      }}
-                      className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] ${
-                        config.region_code === r.code ? "bg-[var(--accent-subtle)] font-semibold" : ""
-                      }`}
-                    >
-                      <span className="truncate">{r.label}</span>
-                      <span className="ml-2 text-[9px] uppercase text-[var(--text-muted)]">{r.category}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Saturday Policy Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setOpenMenu((m) => (m === "sat" ? null : "sat"))}
-              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
-            >
-              <span>{selectedSatLabel}</span>
-              <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-            </button>
-            {openMenu === "sat" && (
-              <>
-                <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(null)} />
-                <div className="absolute end-0 z-30 mt-1 w-44 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-lg">
-                  {SAT_POLICIES.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        updateConfig({ saturday_policy: p.id });
-                      }}
-                      className={`flex w-full rounded px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] ${
-                        config.saturday_policy === p.id ? "bg-[var(--accent-subtle)] font-semibold" : ""
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Sync Button */}
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={handleSyncHolidays}
-            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 font-medium text-[var(--text-on-accent)] hover:opacity-90 disabled:opacity-60"
-          >
-            {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            Sync Holidays
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEvtDate(selectedDate || new Date().toISOString().slice(0, 10));
-              setShowEventModal(true);
-            }}
-            className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
-          >
-            <Plus className="h-3.5 w-3.5" /> Event
-          </button>
+          )}
 
           {/* Export .ics Popover */}
           <div className="relative">
@@ -732,7 +755,7 @@ export const AcademicCalendarView: React.FC<AcademicCalendarViewProps> = ({ clas
                           {ev.region_code ? ` • ${ev.region_code}` : ""}
                         </p>
                       </div>
-                      {ev.event_type === "holiday" && (
+                      {canManageEvents && ev.event_type === "holiday" && (
                         <button
                           type="button"
                           onClick={() => handleDeleteEvent(ev)}
@@ -747,16 +770,18 @@ export const AcademicCalendarView: React.FC<AcademicCalendarViewProps> = ({ clas
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setEvtDate(selectedDate);
-                  setShowEventModal(true);
-                }}
-                className="inline-flex w-full items-center justify-center gap-1 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-[var(--text-on-accent)]"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add Event on {selectedDate}
-              </button>
+              {canManageEvents && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEvtDate(selectedDate);
+                    setShowEventModal(true);
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-[var(--text-on-accent)]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Event on {selectedDate}
+                </button>
+              )}
             </SurfaceCard>
           )}
         </div>

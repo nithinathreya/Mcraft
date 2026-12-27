@@ -24,14 +24,7 @@ use std::path::PathBuf;
 use tauri::State;
 use uuid::Uuid;
 
-#[tauri::command]
-pub fn seed_indian_board_gradebook(
-    state: State<'_, AppState>,
-    class_id: String,
-    subject_code: String,
-    academic_year: String,
-    board_scheme: String,
-) -> Result<Vec<JsonDocument<GradebookCategoryPayload>>, AppError> {
+pub(crate) fn seed_indian_board_gradebook_lan_core(state: &AppState, class_id: String, subject_code: String, academic_year: String, board_scheme: String) -> Result<Vec<JsonDocument<GradebookCategoryPayload>>, AppError> {
     let scheme = IndianBoardScheme::from_str_lossy(&board_scheme);
     let presets = seed_board_gradebook_categories(scheme, &class_id, &subject_code, &academic_year);
 
@@ -60,17 +53,32 @@ pub fn seed_indian_board_gradebook(
 }
 
 #[tauri::command]
-pub fn upsert_gradebook_category(
+pub fn seed_indian_board_gradebook(
     state: State<'_, AppState>,
-    id: Option<String>,
-    payload: GradebookCategoryPayload,
-) -> Result<JsonDocument<GradebookCategoryPayload>, AppError> {
+    class_id: String,
+    subject_code: String,
+    academic_year: String,
+    board_scheme: String,
+) -> Result<Vec<JsonDocument<GradebookCategoryPayload>>, AppError> {
+    crate::commands::moodle_m1_cmd::seed_indian_board_gradebook_lan_core(&state, class_id, subject_code, academic_year, board_scheme)
+}
+
+pub(crate) fn upsert_gradebook_category_lan_core(state: &AppState, id: Option<String>, payload: GradebookCategoryPayload) -> Result<JsonDocument<GradebookCategoryPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::GradebookCategories, &doc_id, 1, &payload)?;
         get_json(pool, Table::GradebookCategories, &doc_id)?
             .ok_or_else(|| AppError::NotFound("Gradebook category not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn upsert_gradebook_category(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: GradebookCategoryPayload,
+) -> Result<JsonDocument<GradebookCategoryPayload>, AppError> {
+    crate::commands::moodle_m1_cmd::upsert_gradebook_category_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -91,13 +99,7 @@ pub fn list_gradebook_categories(
     })
 }
 
-#[tauri::command]
-pub fn compute_weighted_gradebook(
-    state: State<'_, AppState>,
-    class_id: String,
-    subject_code: String,
-    academic_year: String,
-) -> Result<ClassGradebookMatrix, AppError> {
+pub(crate) fn compute_weighted_gradebook_lan_core(state: &AppState, class_id: String, subject_code: String, academic_year: String) -> Result<ClassGradebookMatrix, AppError> {
     state.with_pool(|pool| {
         let cats: Vec<GradebookCategoryPayload> =
             list_json::<GradebookCategoryPayload>(pool, Table::GradebookCategories)?
@@ -135,6 +137,16 @@ pub fn compute_weighted_gradebook(
 }
 
 #[tauri::command]
+pub fn compute_weighted_gradebook(
+    state: State<'_, AppState>,
+    class_id: String,
+    subject_code: String,
+    academic_year: String,
+) -> Result<ClassGradebookMatrix, AppError> {
+    crate::commands::moodle_m1_cmd::compute_weighted_gradebook_lan_core(&state, class_id, subject_code, academic_year)
+}
+
+#[tauri::command]
 pub fn upsert_rubric(
     state: State<'_, AppState>,
     id: Option<String>,
@@ -162,13 +174,7 @@ pub fn list_rubrics(
     })
 }
 
-#[tauri::command]
-pub fn apply_rubric_grade(
-    state: State<'_, AppState>,
-    submission_id: String,
-    rubric_id: String,
-    selections: HashMap<String, usize>,
-) -> Result<RubricScoreResult, AppError> {
+pub(crate) fn apply_rubric_grade_lan_core(state: &AppState, submission_id: String, rubric_id: String, selections: HashMap<String, usize>) -> Result<RubricScoreResult, AppError> {
     state.with_pool(|pool| {
         let rubric: JsonDocument<RubricPayload> = get_json(pool, Table::Rubrics, &rubric_id)?
             .ok_or_else(|| AppError::NotFound("Rubric not found".into()))?;
@@ -187,6 +193,16 @@ pub fn apply_rubric_grade(
     })
 }
 
+#[tauri::command]
+pub fn apply_rubric_grade(
+    state: State<'_, AppState>,
+    submission_id: String,
+    rubric_id: String,
+    selections: HashMap<String, usize>,
+) -> Result<RubricScoreResult, AppError> {
+    crate::commands::moodle_m1_cmd::apply_rubric_grade_lan_core(&state, submission_id, rubric_id, selections)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClassCompletionMatrix {
     pub class_id: String,
@@ -196,15 +212,7 @@ pub struct ClassCompletionMatrix {
     pub records: Vec<ActivityCompletionPayload>,
 }
 
-#[tauri::command]
-pub fn upsert_activity_completion(
-    state: State<'_, AppState>,
-    class_id: String,
-    module_id: String,
-    student_id: String,
-    status: String,
-    score_pct: Option<f64>,
-) -> Result<JsonDocument<ActivityCompletionPayload>, AppError> {
+pub(crate) fn upsert_activity_completion_lan_core(state: &AppState, class_id: String, module_id: String, student_id: String, status: String, score_pct: Option<f64>) -> Result<JsonDocument<ActivityCompletionPayload>, AppError> {
     let doc_id = format!("cmp_{}_{}_{}", class_id, module_id, student_id);
     let completed_at = if status == "completed" || status == "passed" {
         Some(Utc::now().to_rfc3339())
@@ -227,10 +235,18 @@ pub fn upsert_activity_completion(
 }
 
 #[tauri::command]
-pub fn get_class_completion_matrix(
+pub fn upsert_activity_completion(
     state: State<'_, AppState>,
     class_id: String,
-) -> Result<ClassCompletionMatrix, AppError> {
+    module_id: String,
+    student_id: String,
+    status: String,
+    score_pct: Option<f64>,
+) -> Result<JsonDocument<ActivityCompletionPayload>, AppError> {
+    crate::commands::moodle_m1_cmd::upsert_activity_completion_lan_core(&state, class_id, module_id, student_id, status, score_pct)
+}
+
+pub(crate) fn get_class_completion_matrix_lan_core(state: &AppState, class_id: String) -> Result<ClassCompletionMatrix, AppError> {
     state.with_pool(|pool| {
         let modules_count = list_json::<CourseModulePayload>(pool, Table::CourseModules)?
             .into_iter()
@@ -266,6 +282,14 @@ pub fn get_class_completion_matrix(
             records,
         })
     })
+}
+
+#[tauri::command]
+pub fn get_class_completion_matrix(
+    state: State<'_, AppState>,
+    class_id: String,
+) -> Result<ClassCompletionMatrix, AppError> {
+    crate::commands::moodle_m1_cmd::get_class_completion_matrix_lan_core(&state, class_id)
 }
 
 use crate::engines::indian_holiday_engine::{
@@ -469,11 +493,7 @@ pub fn get_academic_calendar_config(
     state.with_pool(|pool| Ok(load_calendar_config(pool)))
 }
 
-#[tauri::command]
-pub fn save_academic_calendar_config(
-    state: State<'_, AppState>,
-    config: AcademicCalendarConfig,
-) -> Result<AcademicCalendarConfig, AppError> {
+pub(crate) fn save_academic_calendar_config_lan_core(state: &AppState, config: AcademicCalendarConfig) -> Result<AcademicCalendarConfig, AppError> {
     state.with_pool(|pool| {
         save_calendar_config_db(pool, &config)?;
         Ok(config)
@@ -481,15 +501,15 @@ pub fn save_academic_calendar_config(
 }
 
 #[tauri::command]
-pub async fn sync_indian_holidays(
+pub fn save_academic_calendar_config(
     state: State<'_, AppState>,
-    region_code: String,
-    academic_year: String,
-    term_start: String,
-    term_end: String,
-    include_central: bool,
-    include_restricted: bool,
-) -> Result<HolidaySyncResult, AppError> {
+    config: AcademicCalendarConfig,
+) -> Result<AcademicCalendarConfig, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageCalendarConfig,)?;
+    crate::commands::moodle_m1_cmd::save_academic_calendar_config_lan_core(&state, config)
+}
+
+pub(crate) async fn sync_indian_holidays_lan_core(state: &AppState, region_code: String, academic_year: String, term_start: String, term_end: String, include_central: bool, include_restricted: bool) -> Result<HolidaySyncResult, AppError> {
     let mut cfg = state.with_pool(|pool| Ok(load_calendar_config(pool)))?;
     let base_url = cfg.api_base_url.clone();
 
@@ -588,12 +608,20 @@ pub async fn sync_indian_holidays(
 }
 
 #[tauri::command]
-pub fn get_working_days_summary(
+pub async fn sync_indian_holidays(
     state: State<'_, AppState>,
-    from_date: Option<String>,
-    to_date: Option<String>,
-    class_id: Option<String>,
-) -> Result<WorkingDaysSummary, AppError> {
+    region_code: String,
+    academic_year: String,
+    term_start: String,
+    term_end: String,
+    include_central: bool,
+    include_restricted: bool,
+) -> Result<HolidaySyncResult, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageCalendarConfig,)?;
+    crate::commands::moodle_m1_cmd::sync_indian_holidays_lan_core(&state, region_code, academic_year, term_start, term_end, include_central, include_restricted).await
+}
+
+pub(crate) fn get_working_days_summary_lan_core(state: &AppState, from_date: Option<String>, to_date: Option<String>, class_id: Option<String>) -> Result<WorkingDaysSummary, AppError> {
     state.with_pool(|pool| {
         let cfg = load_calendar_config(pool);
         let from = from_date.filter(|s| !s.is_empty()).unwrap_or_else(|| cfg.term_start_date.clone());
@@ -614,11 +642,16 @@ pub fn get_working_days_summary(
 }
 
 #[tauri::command]
-pub fn check_academic_date_conflict(
+pub fn get_working_days_summary(
     state: State<'_, AppState>,
-    date: String,
+    from_date: Option<String>,
+    to_date: Option<String>,
     class_id: Option<String>,
-) -> Result<DateConflictCheck, AppError> {
+) -> Result<WorkingDaysSummary, AppError> {
+    crate::commands::moodle_m1_cmd::get_working_days_summary_lan_core(&state, from_date, to_date, class_id)
+}
+
+pub(crate) fn check_academic_date_conflict_lan_core(state: &AppState, date: String, class_id: Option<String>) -> Result<DateConflictCheck, AppError> {
     let day = date.chars().take(10).collect::<String>();
     state.with_pool(|pool| {
         let cfg = load_calendar_config(pool);
@@ -647,10 +680,15 @@ pub fn check_academic_date_conflict(
 }
 
 #[tauri::command]
-pub fn get_next_upcoming_holiday(
+pub fn check_academic_date_conflict(
     state: State<'_, AppState>,
-    include_restricted: Option<bool>,
-) -> Result<Option<NextHolidayInfo>, AppError> {
+    date: String,
+    class_id: Option<String>,
+) -> Result<DateConflictCheck, AppError> {
+    crate::commands::moodle_m1_cmd::check_academic_date_conflict_lan_core(&state, date, class_id)
+}
+
+pub(crate) fn get_next_upcoming_holiday_lan_core(state: &AppState, include_restricted: Option<bool>) -> Result<Option<NextHolidayInfo>, AppError> {
     state.with_pool(|pool| {
         let holidays: Vec<AttendanceHolidayPayload> =
             list_json::<AttendanceHolidayPayload>(pool, Table::AttendanceHolidays)?
@@ -662,11 +700,23 @@ pub fn get_next_upcoming_holiday(
 }
 
 #[tauri::command]
+pub fn get_next_upcoming_holiday(
+    state: State<'_, AppState>,
+    include_restricted: Option<bool>,
+) -> Result<Option<NextHolidayInfo>, AppError> {
+    crate::commands::moodle_m1_cmd::get_next_upcoming_holiday_lan_core(&state, include_restricted)
+}
+
+#[tauri::command]
 pub fn upsert_school_calendar_event(
     state: State<'_, AppState>,
     id: Option<String>,
     mut payload: AttendanceHolidayPayload,
 ) -> Result<JsonDocument<AttendanceHolidayPayload>, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageCalendarEvents,
+    )?;
     let doc_id = id.unwrap_or_else(|| format!("sch_evt_{}", Uuid::new_v4().simple()));
     if payload.source.is_none() {
         payload.source = Some("manual".to_string());
@@ -687,8 +737,16 @@ pub fn delete_school_calendar_event(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<bool, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageCalendarEvents,
+    )?;
     let clean_id = id.strip_prefix("hol_").unwrap_or(&id);
     state.with_pool(|pool| delete_by_id(pool, Table::AttendanceHolidays, clean_id))
+}
+
+pub(crate) fn get_unified_academic_calendar_lan_core(state: &AppState, from_date: String, to_date: String, class_id: Option<String>) -> Result<Vec<AcademicCalendarEvent>, AppError> {
+    state.with_pool(|pool| collect_calendar_events(pool, &from_date, &to_date, class_id.as_deref()))
 }
 
 #[tauri::command]
@@ -698,7 +756,7 @@ pub fn get_unified_academic_calendar(
     to_date: String,
     class_id: Option<String>,
 ) -> Result<Vec<AcademicCalendarEvent>, AppError> {
-    state.with_pool(|pool| collect_calendar_events(pool, &from_date, &to_date, class_id.as_deref()))
+    crate::commands::moodle_m1_cmd::get_unified_academic_calendar_lan_core(&state, from_date, to_date, class_id)
 }
 
 #[tauri::command]

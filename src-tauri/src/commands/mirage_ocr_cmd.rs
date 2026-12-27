@@ -5,6 +5,7 @@ use crate::engines::mirage_ocr_engine::{
     run_mirage_for_pdf_page, MiragePageDocument, MirageRuntimeStatus,
 };
 use crate::error::AppError;
+use crate::security::rbac::{require_permission, Permission};
 use crate::state::AppState;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, State};
@@ -23,13 +24,21 @@ pub struct MirageInstallProgressEvent {
     pub percent: u8,
 }
 
-#[tauri::command]
-pub fn check_mirage_ocr_status() -> Result<MirageRuntimeStatus, AppError> {
+pub(crate) fn check_mirage_ocr_status_lan_core() -> Result<MirageRuntimeStatus, AppError> {
     Ok(check_mirage_runtime_status())
 }
 
 #[tauri::command]
-pub async fn install_mirage_vision_model(app: AppHandle) -> Result<MirageRuntimeStatus, AppError> {
+pub fn check_mirage_ocr_status() -> Result<MirageRuntimeStatus, AppError> {
+    crate::commands::mirage_ocr_cmd::check_mirage_ocr_status_lan_core()
+}
+
+#[tauri::command]
+pub async fn install_mirage_vision_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<MirageRuntimeStatus, AppError> {
+    require_permission(&state, Permission::ManageAiAndOcrRuntime)?;
     tokio::task::spawn_blocking(move || {
         install_mirage_runtime(|stage, message, percent| {
             let _ = app.emit(
@@ -104,6 +113,7 @@ pub fn clear_mirage_ocr_cache(
     state: State<'_, AppState>,
     pdf_path: Option<String>,
 ) -> Result<usize, AppError> {
+    require_permission(&state, Permission::ManageAiAndOcrRuntime)?;
     let path_opt = pdf_path
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);

@@ -7,10 +7,7 @@ use crate::error::AppError;
 use crate::state::AppState;
 use tauri::State;
 
-#[tauri::command]
-pub async fn stardict_list_catalog(
-    state: State<'_, AppState>,
-) -> Result<Vec<StarDictCatalogItem>, AppError> {
+pub(crate) async fn stardict_list_catalog_lan_core(state: &AppState) -> Result<Vec<StarDictCatalogItem>, AppError> {
     let pool_opt = state.pool.lock().ok().and_then(|g| g.clone());
     tokio::task::spawn_blocking(move || match pool_opt {
         Some(pool) => stardict::list_catalog(&pool),
@@ -35,13 +32,24 @@ pub async fn stardict_list_catalog(
 }
 
 #[tauri::command]
-pub async fn stardict_list_installed_packs(
+pub async fn stardict_list_catalog(
     state: State<'_, AppState>,
-) -> Result<Vec<StarDictPackRecord>, AppError> {
+) -> Result<Vec<StarDictCatalogItem>, AppError> {
+    crate::commands::stardict_cmd::stardict_list_catalog_lan_core(&state).await
+}
+
+pub(crate) async fn stardict_list_installed_packs_lan_core(state: &AppState) -> Result<Vec<StarDictPackRecord>, AppError> {
     let pool = state.with_pool(|p| Ok(p.clone()))?;
     tokio::task::spawn_blocking(move || stardict::list_installed_packs(&pool))
         .await
         .map_err(|e| AppError::ExternalTool(format!("StarDict list failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn stardict_list_installed_packs(
+    state: State<'_, AppState>,
+) -> Result<Vec<StarDictPackRecord>, AppError> {
+    crate::commands::stardict_cmd::stardict_list_installed_packs_lan_core(&state).await
 }
 
 #[tauri::command]
@@ -107,13 +115,7 @@ pub async fn stardict_remove_pack(
         .map_err(|e| AppError::ExternalTool(format!("StarDict remove failed: {e}")))?
 }
 
-#[tauri::command]
-pub async fn stardict_lookup_word(
-    state: State<'_, AppState>,
-    query: String,
-    lang_code: Option<String>,
-    limit: Option<u32>,
-) -> Result<Vec<StarDictLookupEntry>, AppError> {
+pub(crate) async fn stardict_lookup_word_lan_core(state: &AppState, query: String, lang_code: Option<String>, limit: Option<u32>) -> Result<Vec<StarDictLookupEntry>, AppError> {
     let pool_opt = state.pool.lock().ok().and_then(|g| g.clone());
     let Some(pool) = pool_opt else {
         return Ok(Vec::new());
@@ -126,12 +128,16 @@ pub async fn stardict_lookup_word(
 }
 
 #[tauri::command]
-pub async fn stardict_suggest_headwords(
+pub async fn stardict_lookup_word(
     state: State<'_, AppState>,
-    prefix: String,
+    query: String,
     lang_code: Option<String>,
     limit: Option<u32>,
-) -> Result<Vec<StarDictSuggestion>, AppError> {
+) -> Result<Vec<StarDictLookupEntry>, AppError> {
+    crate::commands::stardict_cmd::stardict_lookup_word_lan_core(&state, query, lang_code, limit).await
+}
+
+pub(crate) async fn stardict_suggest_headwords_lan_core(state: &AppState, prefix: String, lang_code: Option<String>, limit: Option<u32>) -> Result<Vec<StarDictSuggestion>, AppError> {
     let pool_opt = state.pool.lock().ok().and_then(|g| g.clone());
     let Some(pool) = pool_opt else {
         return Ok(Vec::new());
@@ -141,4 +147,14 @@ pub async fn stardict_suggest_headwords(
     })
     .await
     .map_err(|e| AppError::ExternalTool(format!("StarDict suggest failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn stardict_suggest_headwords(
+    state: State<'_, AppState>,
+    prefix: String,
+    lang_code: Option<String>,
+    limit: Option<u32>,
+) -> Result<Vec<StarDictSuggestion>, AppError> {
+    crate::commands::stardict_cmd::stardict_suggest_headwords_lan_core(&state, prefix, lang_code, limit).await
 }

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { InteractiveSlideCanvas } from "./InteractiveSlideCanvas";
 import { SlideStageRenderer } from "./SlideStageRenderer";
+import { useViewport } from "@/hooks/useViewport";
 import {
   flattenIrSlides,
   irToMarkdownDraft,
@@ -88,11 +89,12 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
   onUndo,
   onRedo,
 }) => {
+  const { isPhone } = useViewport();
   const [editorMode, setEditorMode] = useState<"visual" | "markdown" | "scroll">("visual");
   const [mdDraft, setMdDraft] = useState("");
   const [notesDraft, setNotesDraft] = useState("");
-  const [showNotes, setShowNotes] = useState(true);
-  const [showThumbs, setShowThumbs] = useState(true);
+  const [showNotes, setShowNotes] = useState(!isPhone);
+  const [showThumbs, setShowThumbs] = useState(!isPhone);
   const [dragFrom, setDragFrom] = useState<{ h: number; v: number } | null>(null);
 
   const columns = ir?.columns ?? [];
@@ -129,10 +131,10 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)]">
-      {/* Left 2D Slide Thumbnail Rail */}
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] md:flex-row">
+      {/* 2D Slide Thumbnail Rail (horizontal strip on phone, side rail on tablet/desktop) */}
       {showThumbs && (
-      <aside className="flex w-44 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
+      <aside className="flex max-h-40 w-full shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] md:max-h-none md:w-44 md:border-b-0 md:border-r">
         <div className="flex items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2.5 py-2 text-[11px] font-semibold text-[var(--text-secondary)]">
           <span className="truncate">Slides ({totalSlides})</span>
           <div className="flex items-center gap-0.5">
@@ -157,9 +159,9 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 space-y-2.5 overflow-y-auto p-2">
+        <div className="flex flex-1 gap-2 overflow-x-auto p-2 md:flex-col md:gap-2.5 md:overflow-x-hidden md:overflow-y-auto">
           {columns.map((col, hIdx) => (
-            <div key={col.id} className="space-y-1.5">
+            <div key={col.id} className="flex shrink-0 gap-2 md:flex-col md:gap-1.5">
               {col.slides.map((sl, vIdx) => {
                 const isActive = hIdx === activeH && vIdx === activeV;
                 return (
@@ -176,8 +178,8 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
                     }}
                     onDragEnd={() => setDragFrom(null)}
                     onClick={() => onSelectHV(hIdx, vIdx)}
-                    className={`group relative cursor-pointer rounded-[var(--radius-sm)] border p-1 transition ${
-                      vIdx > 0 ? "ml-3 border-l-2 border-l-[var(--accent-primary)]/50" : ""
+                    className={`group relative w-32 shrink-0 cursor-pointer rounded-[var(--radius-sm)] border p-1 transition md:w-auto ${
+                      vIdx > 0 ? "md:ml-3 md:border-l-2 md:border-l-[var(--accent-primary)]/50" : ""
                     } ${
                       isActive
                         ? "border-[var(--accent-primary)] bg-[var(--bg-surface)] shadow-sm"
@@ -188,7 +190,11 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
                       <span className="font-mono font-semibold">
                         {hIdx + 1}.{vIdx + 1}
                       </span>
-                      <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                      <div
+                        className={`flex items-center gap-0.5 transition ${
+                          isActive ? "opacity-100" : "opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={(e) => {
@@ -232,9 +238,9 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
 
       {/* Center Stage & Controls */}
       <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]">
-        {/* Compact Mode / Undo-Redo Sub-bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px]">
-          <div className="flex items-center gap-1.5">
+        {/* Compact Mode / Undo-Redo Sub-bar (horizontally scrollable on phone) */}
+        <div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] md:flex-wrap md:px-3">
+          <div className="flex shrink-0 items-center gap-1">
             {onToggleDecksRail && !isFullscreenEdit && (
               <button
                 type="button"
@@ -487,7 +493,9 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
                   </button>
                 </div>
                 <span className="text-[10px] text-[var(--text-muted)]">
-                  Click to select • Drag to move • Drag handles to resize • Double-click text to edit
+                  {isPhone
+                    ? "Tap to select • Double-tap text to edit • Drag to move"
+                    : "Click to select • Drag to move • Drag handles to resize • Double-click text to edit"}
                 </span>
               </div>
             </div>

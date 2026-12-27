@@ -231,7 +231,7 @@ export const SlideStageRenderer: React.FC<SlideStageRendererProps> = ({
   if (blackout !== "none" && (mode === "present" || mode === "kiosk")) {
     return (
       <div
-        className={`relative h-full w-full ${blackout === "white" ? "bg-white" : "bg-black"} ${className}`}
+        className={`relative aspect-video w-full rounded-[var(--radius-md)] ${blackout === "white" ? "bg-white" : "bg-black"} ${className}`}
         aria-label={blackout === "white" ? "Whiteout screen" : "Blackout screen"}
       />
     );

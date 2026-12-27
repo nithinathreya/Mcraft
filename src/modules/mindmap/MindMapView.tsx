@@ -707,7 +707,7 @@ export const MindMapView: React.FC = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-5.5rem)] flex flex-col gap-2">
+    <div className="flex h-[calc(100dvh-8.5rem)] flex-col gap-2 md:h-[calc(100dvh-5.5rem)]">
       {/* MCraft Streamlined Responsive Top Studio Toolbar */}
       <div className="flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 shadow-sm">
         {/* Left: Map switcher + New + Inline Title */}

@@ -39,13 +39,7 @@ fn load_policy_inner(pool: &crate::storage::db::DbPool) -> AttendancePolicy {
         .unwrap_or_default()
 }
 
-#[tauri::command]
-pub fn scan_attendance_photo(
-    state: State<'_, AppState>,
-    class_id: String,
-    image_bytes: Vec<u8>,
-    languages: Vec<String>,
-) -> Result<Vec<AttendanceEntry>, AppError> {
+pub(crate) fn scan_attendance_photo_lan_core(state: &AppState, class_id: String, image_bytes: Vec<u8>, languages: Vec<String>) -> Result<Vec<AttendanceEntry>, AppError> {
     let ext = validate_image_bytes(&image_bytes)?;
     let tmp_dir = std::env::temp_dir().join(format!("mcraft_att_{}", Uuid::new_v4()));
     std::fs::create_dir_all(&tmp_dir)?;
@@ -66,6 +60,16 @@ pub fn scan_attendance_photo(
             .collect();
         Ok(parse_attendance_words(&words, &roster))
     })
+}
+
+#[tauri::command]
+pub fn scan_attendance_photo(
+    state: State<'_, AppState>,
+    class_id: String,
+    image_bytes: Vec<u8>,
+    languages: Vec<String>,
+) -> Result<Vec<AttendanceEntry>, AppError> {
+    crate::commands::attendance_cmd::scan_attendance_photo_lan_core(&state, class_id, image_bytes, languages)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -194,11 +198,7 @@ pub fn get_attendance_policy(state: State<'_, AppState>) -> Result<AttendancePol
     state.with_pool(|pool| Ok(load_policy_inner(pool)))
 }
 
-#[tauri::command]
-pub fn save_attendance_policy(
-    state: State<'_, AppState>,
-    policy: AttendancePolicy,
-) -> Result<AttendancePolicy, AppError> {
+pub(crate) fn save_attendance_policy_lan_core(state: &AppState, policy: AttendancePolicy) -> Result<AttendancePolicy, AppError> {
     state.with_pool(|pool| {
         let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
         let json_str = serde_json::to_string(&policy)?;
@@ -214,6 +214,15 @@ pub fn save_attendance_policy(
 }
 
 #[tauri::command]
+pub fn save_attendance_policy(
+    state: State<'_, AppState>,
+    policy: AttendancePolicy,
+) -> Result<AttendancePolicy, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageAttendancePolicy,)?;
+    crate::commands::attendance_cmd::save_attendance_policy_lan_core(&state, policy)
+}
+
+#[tauri::command]
 pub fn list_attendance_holidays(
     state: State<'_, AppState>,
 ) -> Result<Vec<JsonDocument<AttendanceHolidayPayload>>, AppError> {
@@ -225,12 +234,7 @@ pub fn list_attendance_holidays(
     })
 }
 
-#[tauri::command]
-pub fn upsert_attendance_holiday(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    payload: AttendanceHolidayPayload,
-) -> Result<JsonDocument<AttendanceHolidayPayload>, AppError> {
+pub(crate) fn upsert_attendance_holiday_lan_core(state: &AppState, id: Option<String>, payload: AttendanceHolidayPayload) -> Result<JsonDocument<AttendanceHolidayPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| format!("hol_{}", payload.date));
     state.with_pool(|pool| {
         upsert_json(pool, Table::AttendanceHolidays, &doc_id, 1, &payload)?;
@@ -240,7 +244,16 @@ pub fn upsert_attendance_holiday(
 }
 
 #[tauri::command]
-pub fn delete_attendance_holiday(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+pub fn upsert_attendance_holiday(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: AttendanceHolidayPayload,
+) -> Result<JsonDocument<AttendanceHolidayPayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageCalendarEvents,)?;
+    crate::commands::attendance_cmd::upsert_attendance_holiday_lan_core(&state, id, payload)
+}
+
+pub(crate) fn delete_attendance_holiday_lan_core(state: &AppState, id: String) -> Result<(), AppError> {
     state.with_pool(|pool| {
         let _ = delete_by_id(pool, Table::AttendanceHolidays, &id)?;
         Ok(())
@@ -248,10 +261,12 @@ pub fn delete_attendance_holiday(state: State<'_, AppState>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub fn get_admin_attendance_overview(
-    state: State<'_, AppState>,
-    date: String,
-) -> Result<AdminAttendanceOverview, AppError> {
+pub fn delete_attendance_holiday(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageCalendarEvents,)?;
+    crate::commands::attendance_cmd::delete_attendance_holiday_lan_core(&state, id)
+}
+
+pub(crate) fn get_admin_attendance_overview_lan_core(state: &AppState, date: String) -> Result<AdminAttendanceOverview, AppError> {
     state.with_pool(|pool| {
         let policy = load_policy_inner(pool);
         let classes: Vec<JsonDocument<CourseClassPayload>> =
@@ -341,6 +356,14 @@ pub fn get_admin_attendance_overview(
 }
 
 #[tauri::command]
+pub fn get_admin_attendance_overview(
+    state: State<'_, AppState>,
+    date: String,
+) -> Result<AdminAttendanceOverview, AppError> {
+    crate::commands::attendance_cmd::get_admin_attendance_overview_lan_core(&state, date)
+}
+
+#[tauri::command]
 pub fn get_class_attendance_summary(
     state: State<'_, AppState>,
     class_id: String,
@@ -387,14 +410,7 @@ pub fn get_class_attendance_summary(
     })
 }
 
-#[tauri::command]
-pub fn get_student_attendance_report(
-    state: State<'_, AppState>,
-    class_id: String,
-    student_id: String,
-    from_date: Option<String>,
-    to_date: Option<String>,
-) -> Result<StudentAttendanceReport, AppError> {
+pub(crate) fn get_student_attendance_report_lan_core(state: &AppState, class_id: String, student_id: String, from_date: Option<String>, to_date: Option<String>) -> Result<StudentAttendanceReport, AppError> {
     state.with_pool(|pool| {
         let policy = load_policy_inner(pool);
         let student: JsonDocument<StudentPayload> =
@@ -432,12 +448,27 @@ pub fn get_student_attendance_report(
 }
 
 #[tauri::command]
+pub fn get_student_attendance_report(
+    state: State<'_, AppState>,
+    class_id: String,
+    student_id: String,
+    from_date: Option<String>,
+    to_date: Option<String>,
+) -> Result<StudentAttendanceReport, AppError> {
+    crate::commands::attendance_cmd::get_student_attendance_report_lan_core(&state, class_id, student_id, from_date, to_date)
+}
+
+#[tauri::command]
 pub fn commit_faculty_attendance(
     state: State<'_, AppState>,
     date: String,
     recorded_by: String,
     entries: Vec<FacultyAttendanceEntry>,
 ) -> Result<JsonDocument<FacultyAttendancePayload>, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageFacultyAttendance,
+    )?;
     let doc_id = format!("f_att_{date}");
     let payload = FacultyAttendancePayload {
         date: date.clone(),
@@ -463,6 +494,10 @@ pub fn get_faculty_attendance_by_date(
     state: State<'_, AppState>,
     date: String,
 ) -> Result<FacultyAttendancePayload, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageFacultyAttendance,
+    )?;
     let doc_id = format!("f_att_{date}");
     state.with_pool(|pool| {
         if let Some(doc) = get_json::<FacultyAttendancePayload>(pool, Table::FacultyAttendance, &doc_id)? {
@@ -491,12 +526,7 @@ pub fn get_faculty_attendance_by_date(
     })
 }
 
-#[tauri::command]
-pub fn get_faculty_attendance_summary(
-    state: State<'_, AppState>,
-    from_date: String,
-    to_date: String,
-) -> Result<Vec<FacultyAttendanceSummaryRow>, AppError> {
+pub(crate) fn get_faculty_attendance_summary_lan_core(state: &AppState, from_date: String, to_date: String) -> Result<Vec<FacultyAttendanceSummaryRow>, AppError> {
     state.with_pool(|pool| {
         let records: Vec<FacultyAttendancePayload> =
             list_json::<FacultyAttendancePayload>(pool, Table::FacultyAttendance)?
@@ -508,11 +538,16 @@ pub fn get_faculty_attendance_summary(
 }
 
 #[tauri::command]
-pub fn bulk_import_class_roster_csv(
+pub fn get_faculty_attendance_summary(
     state: State<'_, AppState>,
-    class_id: String,
-    csv_text: String,
-) -> Result<BulkRosterImportResult, AppError> {
+    from_date: String,
+    to_date: String,
+) -> Result<Vec<FacultyAttendanceSummaryRow>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageFacultyAttendance,)?;
+    crate::commands::attendance_cmd::get_faculty_attendance_summary_lan_core(&state, from_date, to_date)
+}
+
+pub(crate) fn bulk_import_class_roster_csv_lan_core(state: &AppState, class_id: String, csv_text: String) -> Result<BulkRosterImportResult, AppError> {
     let mut imported = 0usize;
     let mut skipped = 0usize;
     let mut errors = Vec::new();
@@ -551,6 +586,16 @@ pub fn bulk_import_class_roster_csv(
             errors,
         })
     })
+}
+
+#[tauri::command]
+pub fn bulk_import_class_roster_csv(
+    state: State<'_, AppState>,
+    class_id: String,
+    csv_text: String,
+) -> Result<BulkRosterImportResult, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageAttendancePolicy,)?;
+    crate::commands::attendance_cmd::bulk_import_class_roster_csv_lan_core(&state, class_id, csv_text)
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
-import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type {
   ProofreadPageResult,
   ProofreadParagraph,
@@ -66,7 +66,7 @@ export async function sampleDocumentWatermarks(
     }
   }
 
-  if (isTauriRuntime() && sampledPages.length >= 3) {
+  if (shouldUseRemoteOrTauri() && sampledPages.length >= 3) {
     try {
       const rustProfile = await tauriApi.buildDocumentWatermarkProfile(sampledPages);
       docWatermarkCache.set(docKey, rustProfile);
@@ -430,7 +430,7 @@ export function useProofreadPdfPage(args: {
     );
     setResult(preview);
 
-    if (!isTauriRuntime()) {
+    if (!shouldUseRemoteOrTauri()) {
       cacheSet(cacheKey, preview);
       return;
     }

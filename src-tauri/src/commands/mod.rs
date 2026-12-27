@@ -1,4 +1,5 @@
 pub mod attendance_cmd;
+pub mod cloudflare_cmd;
 pub mod crud_cmd;
 pub mod eoms_cmd;
 pub mod exam_prep_cmd;
@@ -11,9 +12,11 @@ pub mod moodle_m1_cmd;
 pub mod moodle_m2_cmd;
 pub mod moodle_m3_cmd;
 pub mod moodle_m4_cmd;
+pub mod onboarding_rbac_cmd;
 pub mod pdf_watermark_cmd;
 pub mod prepare_notes_cmd;
 pub mod prepare_notes_studio_cmd;
+pub mod school_lan_cmd;
 pub mod security_cmd;
 pub mod slideshow_cmd;
 pub mod stardict_cmd;

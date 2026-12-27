@@ -9,6 +9,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Users,
   X,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -16,6 +17,8 @@ import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatus
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
 import { IndicDictionaryModal } from "@/components/indic/IndicDictionaryModal";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { EdgeCollabProvider, type CollabPeer } from "@/lib/yjsEdgeProvider";
+import { getInitials } from "@/lib/rbac";
 import type {
   NoteFilterRecord,
   NoteFolderRecord,
@@ -99,7 +102,9 @@ export const PrepareNotesView: React.FC = () => {
   const [navHistory, setNavHistory] = useState<string[]>([]);
   const [navIdx, setNavIdx] = useState(-1);
 
-  const [showLibrary, setShowLibrary] = useState(true);
+  const [showLibrary, setShowLibrary] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1024
+  );
   const [showInspector, setShowInspector] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("outline");
   const [proofIssueCount, setProofIssueCount] = useState(0);
@@ -159,6 +164,48 @@ export const PrepareNotesView: React.FC = () => {
   // Theme & typography
   const [typography, setTypography] = useState<EditorTypographySettings>(loadEditorTypography);
   const theme = EDITOR_THEMES[typography.themeId] ?? EDITOR_THEMES.mcraft;
+
+  // Live CRDT Staff Co-Editing state
+  const [sharedWithStaff, setSharedWithStaff] = useState(false);
+  const [collabPeers, setCollabPeers] = useState<CollabPeer[]>([]);
+  const collabRef = useRef<EdgeCollabProvider | null>(null);
+  const activeSession = useAppStore((s) => s.activeSession);
+
+  useEffect(() => {
+    collabRef.current?.disconnect();
+    collabRef.current = null;
+    setCollabPeers([]);
+    if (!sharedWithStaff || !activeNoteId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const info = await tauriApi.cfGetWsConnectInfo();
+        if (cancelled || !info.configured || !info.ws_base_url || !info.sync_secret) return;
+        const provider = new EdgeCollabProvider({
+          docId: activeNoteId,
+          onPresence: (members) => {
+            if (!cancelled) setCollabPeers(members);
+          },
+        });
+        provider.connect({
+          wsBaseUrl: info.ws_base_url,
+          syncSecret: info.sync_secret,
+          actor: activeSession?.display_name || "Teacher",
+          role: activeSession?.role || "teacher",
+        });
+        collabRef.current = provider;
+      } catch {
+        // Offline / Edge not configured — stays cleanly local
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      collabRef.current?.disconnect();
+      collabRef.current = null;
+    };
+  }, [sharedWithStaff, activeNoteId, activeSession?.display_name, activeSession?.role]);
 
   const updateTypography = (patch: Partial<EditorTypographySettings>) => {
     setTypography((prev) => {
@@ -567,8 +614,8 @@ export const PrepareNotesView: React.FC = () => {
       }}
       className={
         isFullScreen
-          ? "fixed inset-0 z-[60] flex h-screen w-screen flex-col overflow-hidden pt-12 transition-opacity duration-200"
-          : "flex h-[calc(100vh-3.5rem)] min-h-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border shadow-[var(--shadow-sm)]"
+          ? "fixed inset-0 z-[60] flex h-[100dvh] w-full flex-col overflow-hidden pt-12 transition-opacity duration-200"
+          : "flex h-[calc(100dvh-7.5rem)] min-h-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border shadow-[var(--shadow-sm)] md:h-[calc(100dvh-3.5rem)]"
       }
     >
       {/* Full-Screen Auto-Hiding Hover Bar */}
@@ -779,6 +826,40 @@ export const PrepareNotesView: React.FC = () => {
             >
               {rightPane === "none" ? "Write" : rightPane === "preview" ? "Preview" : "Split"}
             </button>
+
+            {/* Live Co-Editing Toggle (CRDT over Cloudflare Durable Object) */}
+            {activeNote && (
+              <div className="hidden items-center gap-1 sm:flex">
+                <button
+                  type="button"
+                  onClick={() => setSharedWithStaff((v) => !v)}
+                  style={{
+                    backgroundColor: sharedWithStaff ? theme.accentSoft : "transparent",
+                    color: sharedWithStaff ? theme.accent : theme.muted,
+                    borderColor: theme.border,
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10px] font-medium hover:bg-black/5"
+                  title="Toggle real-time staff co-editing via Cloudflare Edge"
+                >
+                  <Users className="h-3 w-3" />
+                  <span>{sharedWithStaff ? "Shared" : "Share"}</span>
+                </button>
+                {collabPeers.length > 0 && (
+                  <div className="flex -space-x-1">
+                    {collabPeers.slice(0, 3).map((peer, idx) => (
+                      <span
+                        key={`${peer.actor}-${idx}`}
+                        title={`${peer.actor} (${peer.role})`}
+                        style={{ backgroundColor: theme.accent }}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white text-[9px] font-semibold text-white"
+                      >
+                        {getInitials(peer.actor)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Inspector Toggle */}
             <button

@@ -4,6 +4,7 @@ use crate::domain::lms::{
 };
 use crate::error::AppError;
 use crate::security::audit::record_audit_event;
+use crate::security::rbac::{require_permission, Permission};
 use crate::state::AppState;
 use crate::storage::repo::{
     get_json, index_fts, list_json, search_fts, upsert_json, JsonDocument, SearchHit, Table,
@@ -18,6 +19,7 @@ pub fn upsert_class(
     id: Option<String>,
     payload: CourseClassPayload,
 ) -> Result<JsonDocument<CourseClassPayload>, AppError> {
+    require_permission(&state, Permission::ManageClasses)?;
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::CoursesClasses, &doc_id, 1, &payload)?;
@@ -47,6 +49,7 @@ pub fn upsert_teacher(
     id: Option<String>,
     payload: TeacherPayload,
 ) -> Result<JsonDocument<TeacherPayload>, AppError> {
+    require_permission(&state, Permission::ManageTeachers)?;
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::Teachers, &doc_id, 1, &payload)?;
@@ -68,6 +71,7 @@ pub fn upsert_room(
     id: Option<String>,
     payload: RoomPayload,
 ) -> Result<JsonDocument<RoomPayload>, AppError> {
+    require_permission(&state, Permission::ManageRooms)?;
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::Rooms, &doc_id, 1, &payload)?;
@@ -152,6 +156,8 @@ pub fn purge_student_data(
     state: State<'_, AppState>,
     student_id: String,
 ) -> Result<(), AppError> {
+    let session = require_permission(&state, Permission::PurgeStudent)?;
+    let actor = format!("{}:{}", session.role, session.profile_id);
     state.with_pool(|pool| {
         let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute("DELETE FROM students WHERE id = ?1", rusqlite::params![student_id])?;
@@ -170,7 +176,7 @@ pub fn purge_student_data(
         record_audit_event(
             pool,
             "student_data_purged",
-            "teacher",
+            &actor,
             &student_id,
             json!({"compliance": "DPDP_2023"}),
         )?;

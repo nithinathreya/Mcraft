@@ -73,18 +73,22 @@ pub fn list_question_banks(
     state.with_pool(|pool| list_json(pool, Table::QuestionBanks))
 }
 
-#[tauri::command]
-pub fn upsert_question_category(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    payload: QuestionCategoryPayload,
-) -> Result<JsonDocument<QuestionCategoryPayload>, AppError> {
+pub(crate) fn upsert_question_category_lan_core(state: &AppState, id: Option<String>, payload: QuestionCategoryPayload) -> Result<JsonDocument<QuestionCategoryPayload>, AppError> {
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::QuestionCategories, &doc_id, 1, &payload)?;
         get_json(pool, Table::QuestionCategories, &doc_id)?
             .ok_or_else(|| AppError::NotFound("Question category not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn upsert_question_category(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    payload: QuestionCategoryPayload,
+) -> Result<JsonDocument<QuestionCategoryPayload>, AppError> {
+    crate::commands::moodle_m2_cmd::upsert_question_category_lan_core(&state, id, payload)
 }
 
 #[tauri::command]
@@ -103,14 +107,7 @@ pub fn list_question_categories(
     })
 }
 
-#[tauri::command]
-pub fn search_shared_questions(
-    state: State<'_, AppState>,
-    query: String,
-    bank_id: Option<String>,
-    category_id: Option<String>,
-    tag: Option<String>,
-) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+pub(crate) fn search_shared_questions_lan_core(state: &AppState, query: String, bank_id: Option<String>, category_id: Option<String>, tag: Option<String>) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
     let q_lower = query.trim().to_lowercase();
     let tag_lower = tag.map(|t| t.trim().to_lowercase()).filter(|s| !s.is_empty());
 
@@ -152,6 +149,17 @@ pub fn search_shared_questions(
     })
 }
 
+#[tauri::command]
+pub fn search_shared_questions(
+    state: State<'_, AppState>,
+    query: String,
+    bank_id: Option<String>,
+    category_id: Option<String>,
+    tag: Option<String>,
+) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+    crate::commands::moodle_m2_cmd::search_shared_questions_lan_core(&state, query, bank_id, category_id, tag)
+}
+
 fn save_imported_questions(
     pool: &crate::storage::db::DbPool,
     mut items: Vec<QuestionPayload>,
@@ -188,14 +196,7 @@ fn save_imported_questions(
     Ok(created)
 }
 
-#[tauri::command]
-pub fn import_moodle_xml_questions(
-    state: State<'_, AppState>,
-    xml_text: String,
-    bank_id: Option<String>,
-    category_id: Option<String>,
-    subject_code: Option<String>,
-) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+pub(crate) fn import_moodle_xml_questions_lan_core(state: &AppState, xml_text: String, bank_id: Option<String>, category_id: Option<String>, subject_code: Option<String>) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
     let items = parse_moodle_xml(&xml_text)?;
     state.with_pool(|pool| {
         save_imported_questions(
@@ -209,10 +210,17 @@ pub fn import_moodle_xml_questions(
 }
 
 #[tauri::command]
-pub fn export_moodle_xml_questions(
+pub fn import_moodle_xml_questions(
     state: State<'_, AppState>,
+    xml_text: String,
     bank_id: Option<String>,
-) -> Result<String, AppError> {
+    category_id: Option<String>,
+    subject_code: Option<String>,
+) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+    crate::commands::moodle_m2_cmd::import_moodle_xml_questions_lan_core(&state, xml_text, bank_id, category_id, subject_code)
+}
+
+pub(crate) fn export_moodle_xml_questions_lan_core(state: &AppState, bank_id: Option<String>) -> Result<String, AppError> {
     state.with_pool(|pool| {
         let mut all: Vec<QuestionPayload> = list_json::<QuestionPayload>(pool, Table::Questions)?
             .into_iter()
@@ -226,13 +234,14 @@ pub fn export_moodle_xml_questions(
 }
 
 #[tauri::command]
-pub fn import_gift_questions(
+pub fn export_moodle_xml_questions(
     state: State<'_, AppState>,
-    gift_text: String,
     bank_id: Option<String>,
-    category_id: Option<String>,
-    subject_code: Option<String>,
-) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+) -> Result<String, AppError> {
+    crate::commands::moodle_m2_cmd::export_moodle_xml_questions_lan_core(&state, bank_id)
+}
+
+pub(crate) fn import_gift_questions_lan_core(state: &AppState, gift_text: String, bank_id: Option<String>, category_id: Option<String>, subject_code: Option<String>) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
     let items = parse_gift_format(&gift_text)?;
     state.with_pool(|pool| {
         save_imported_questions(
@@ -246,12 +255,17 @@ pub fn import_gift_questions(
 }
 
 #[tauri::command]
-pub fn create_peer_workshop(
+pub fn import_gift_questions(
     state: State<'_, AppState>,
-    assignment_id: String,
-    student_ids: Vec<String>,
-    reviewers_per_student: usize,
-) -> Result<Vec<JsonDocument<PeerReviewPayload>>, AppError> {
+    gift_text: String,
+    bank_id: Option<String>,
+    category_id: Option<String>,
+    subject_code: Option<String>,
+) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+    crate::commands::moodle_m2_cmd::import_gift_questions_lan_core(&state, gift_text, bank_id, category_id, subject_code)
+}
+
+pub(crate) fn create_peer_workshop_lan_core(state: &AppState, assignment_id: String, student_ids: Vec<String>, reviewers_per_student: usize) -> Result<Vec<JsonDocument<PeerReviewPayload>>, AppError> {
     let assignments = assign_peer_reviewers(&student_ids, reviewers_per_student);
     state.with_pool(|pool| {
         let mut created = Vec::with_capacity(assignments.len());
@@ -277,6 +291,16 @@ pub fn create_peer_workshop(
 }
 
 #[tauri::command]
+pub fn create_peer_workshop(
+    state: State<'_, AppState>,
+    assignment_id: String,
+    student_ids: Vec<String>,
+    reviewers_per_student: usize,
+) -> Result<Vec<JsonDocument<PeerReviewPayload>>, AppError> {
+    crate::commands::moodle_m2_cmd::create_peer_workshop_lan_core(&state, assignment_id, student_ids, reviewers_per_student)
+}
+
+#[tauri::command]
 pub fn list_peer_reviews(
     state: State<'_, AppState>,
     assignment_id: String,
@@ -289,14 +313,7 @@ pub fn list_peer_reviews(
     })
 }
 
-#[tauri::command]
-pub fn submit_peer_review(
-    state: State<'_, AppState>,
-    review_id: String,
-    score: f64,
-    max_score: f64,
-    feedback: String,
-) -> Result<JsonDocument<PeerReviewPayload>, AppError> {
+pub(crate) fn submit_peer_review_lan_core(state: &AppState, review_id: String, score: f64, max_score: f64, feedback: String) -> Result<JsonDocument<PeerReviewPayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<PeerReviewPayload> =
             get_json(pool, Table::PeerReviews, &review_id)?
@@ -310,4 +327,15 @@ pub fn submit_peer_review(
         get_json(pool, Table::PeerReviews, &review_id)?
             .ok_or_else(|| AppError::NotFound("Peer review not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn submit_peer_review(
+    state: State<'_, AppState>,
+    review_id: String,
+    score: f64,
+    max_score: f64,
+    feedback: String,
+) -> Result<JsonDocument<PeerReviewPayload>, AppError> {
+    crate::commands::moodle_m2_cmd::submit_peer_review_lan_core(&state, review_id, score, max_score, feedback)
 }

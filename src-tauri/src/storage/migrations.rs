@@ -941,7 +941,48 @@ const V018_PURGE_PYQ_JSON_BANK_SQL: &str = r#"
 DELETE FROM questions WHERE id LIKE 'pyq_json_%';
 "#;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 18;
+const V019_ORG_SETUP_AND_RBAC_SQL: &str = r#"
+-- Keep user_profiles backward-compatible via JSON payload; add composite index for role/active filtering.
+CREATE INDEX IF NOT EXISTS idx_user_profiles_role_active
+    ON user_profiles(role, is_active);
+"#;
+
+const V020_EDGE_COLLAB_CACHE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS edge_channels_cache (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'public',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS edge_messages_cache (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    sender_role TEXT NOT NULL,
+    body TEXT NOT NULL,
+    attachment_ref TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_edge_messages_cache_channel_time
+    ON edge_messages_cache(channel_id, created_at);
+
+CREATE TABLE IF NOT EXISTS edge_stickies_cache (
+    id TEXT PRIMARY KEY,
+    column_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    assignee_name TEXT,
+    color TEXT NOT NULL DEFAULT 'paper',
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+pub const LATEST_SCHEMA_VERSION: i64 = 20;
 
 pub fn run_migrations(pool: &DbPool) -> Result<(), AppError> {
     let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
@@ -1113,6 +1154,22 @@ pub fn run_migrations(pool: &DbPool) -> Result<(), AppError> {
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (18, 'v018_purge_pyq_json_bank', ?1)",
+            params![now],
+        )?;
+    }
+    if effective_version < 19 {
+        conn.execute_batch(V019_ORG_SETUP_AND_RBAC_SQL)?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (19, 'v019_org_setup_and_rbac', ?1)",
+            params![now],
+        )?;
+    }
+    if effective_version < 20 {
+        conn.execute_batch(V020_EDGE_COLLAB_CACHE_SQL)?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (20, 'v020_edge_collab_cache', ?1)",
             params![now],
         )?;
     }

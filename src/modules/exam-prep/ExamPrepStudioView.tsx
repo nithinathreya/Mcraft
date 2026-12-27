@@ -401,7 +401,7 @@ export const ExamPrepStudioView: React.FC = () => {
             value={boardCode}
             options={boardOptions}
             onChange={setBoardCode}
-            minWidth="min-w-[240px] flex-1"
+            minWidth="w-full sm:w-auto sm:min-w-[240px] flex-1"
           />
           {examMode !== "JEE_MAIN" && examMode !== "JEE_ADV" && examMode !== "NEET_UG" && (
             <CustomDropdown
@@ -427,7 +427,7 @@ export const ExamPrepStudioView: React.FC = () => {
               { id: "rapid_30min", label: "Rapid 30-Min Drill (15 Qs)" },
             ]}
             onChange={(v) => setPatternMode(v as "full" | "rapid_30min")}
-            minWidth="min-w-[200px]"
+            minWidth="w-full sm:w-auto sm:min-w-[200px]"
           />
         </div>
 

@@ -216,4 +216,35 @@ describe("Slide Studio Reveal.js IR helpers & invariants", () => {
     expect(md).toContain("<!-- mcraft:picture media/diagram.png -->");
     expect(md).toContain("<!-- mcraft:chart ");
   });
+
+  it("supports Android touch gestures, safe-area layout, and School LAN presenter/export/import", () => {
+    const studio = fs.readFileSync(path.resolve("src/modules/slideshow/SlideStudioView.tsx"), "utf8");
+    const host = fs.readFileSync(path.resolve("src/modules/slideshow/DeckEngineHost.tsx"), "utf8");
+    const canvas = fs.readFileSync(path.resolve("src/modules/slideshow/InteractiveSlideCanvas.tsx"), "utf8");
+    const renderer = fs.readFileSync(path.resolve("src/modules/slideshow/SlideStageRenderer.tsx"), "utf8");
+    const exporter = fs.readFileSync(path.resolve("src/modules/slideshow/SlideExportModal.tsx"), "utf8");
+    const presenter = fs.readFileSync(path.resolve("src/modules/slideshow/PresenterViewWindow.tsx"), "utf8");
+    const rpc = fs.readFileSync(path.resolve("src-tauri/src/engines/school_lan_rpc.rs"), "utf8");
+    const rpcExt = fs.readFileSync(path.resolve("src-tauri/src/engines/school_lan_rpc_ext.rs"), "utf8");
+
+    expect(studio).toContain("lanSyncRevisions.notes");
+    expect(studio).toContain("uploadFileForLan");
+    expect(studio).toContain("onTouchStart");
+    expect(studio).toContain("safe-bottom");
+    expect(studio).toContain("?presenter=1");
+    expect(host).toContain("useViewport");
+    expect(host).toContain("md:w-44");
+    expect(canvas).toContain("touch-none");
+    expect(canvas).toContain("setPointerCapture");
+    expect(renderer).toContain("aspect-video w-full rounded-[var(--radius-md)]");
+    expect(exporter).toContain("downloadTicketForCurrentMode");
+    expect(presenter).toContain("onPointerMove");
+    expect(presenter).toContain("lanSyncRevisions.notes");
+    expect(rpc).toContain('"get_slide_mcp_config"');
+    expect(rpc).toContain('arg_str(args, &["deckId", "deck_id", "id"])');
+    expect(rpcExt).toContain('"slide_ir_export_html"');
+    expect(rpcExt).toContain('"import_presentation_file"');
+    expect(rpcExt).toContain("register_download_ticket");
+    expect(rpcExt).toContain("resolve_lan_upload_ref");
+  });
 });

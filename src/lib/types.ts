@@ -1847,11 +1847,158 @@ export interface CohortPayload {
   student_ids: string[];
 }
 
+export type RoleKey =
+  | "principal"
+  | "hod"
+  | "class_teacher"
+  | "subject_teacher"
+  | "lab_assistant";
+
+export type PermissionKey =
+  | "manage_organization"
+  | "manage_users"
+  | "manage_vault"
+  | "dpdp_manage"
+  | "year_rollover"
+  | "manage_classes"
+  | "manage_teachers"
+  | "purge_student"
+  | "manage_timetable"
+  | "manage_rooms"
+  | "manage_attendance_policy"
+  | "manage_faculty_attendance"
+  | "delete_attendance_record"
+  | "manage_calendar_config"
+  | "manage_calendar_events"
+  | "view_eoms"
+  | "manage_eoms"
+  | "manage_ai_and_ocr_runtime"
+  | "manage_demo_data"
+  | "view_audit_logs"
+  | "bulk_release_grades"
+  | "classroom_teach";
+
 export interface UserProfilePayload {
   display_name: string;
-  role: "principal" | "hod" | "class_teacher" | "subject_teacher" | "lab_assistant";
-  pin_hash: string;
+  role: RoleKey;
+  pin_hash?: string;
   is_active: number;
+  is_primary_admin?: boolean;
+  designation?: string | null;
+  email?: string | null;
+  employee_code?: string | null;
+  linked_teacher_id?: string | null;
+  assigned_class_ids?: string[];
+  assigned_subjects?: string[];
+  must_change_pin?: boolean;
+  last_login_at?: string | null;
+}
+
+export interface UserProfilePublic {
+  id: string;
+  display_name: string;
+  role: RoleKey;
+  has_pin: boolean;
+  is_active: number;
+  is_primary_admin: boolean;
+  designation?: string | null;
+  email?: string | null;
+  employee_code?: string | null;
+  linked_teacher_id?: string | null;
+  assigned_class_ids: string[];
+  assigned_subjects: string[];
+  must_change_pin: boolean;
+  last_login_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ActiveUserSession {
+  profile_id: string;
+  display_name: string;
+  role: RoleKey;
+  is_primary_admin: boolean;
+  designation?: string | null;
+  linked_teacher_id?: string | null;
+  assigned_class_ids: string[];
+  assigned_subjects: string[];
+  must_change_pin: boolean;
+  permissions: PermissionKey[];
+}
+
+export interface SetupState {
+  completed: boolean;
+  schema_version: number;
+  completed_at?: string | null;
+  primary_admin_profile_id?: string | null;
+  require_profile_login_on_launch: boolean;
+}
+
+export interface OrganizationProfile {
+  school_name: string;
+  institution_type:
+    | "school_k12"
+    | "pu_junior_college"
+    | "coaching_institute"
+    | "college_dept"
+    | string;
+  board_code: string;
+  region_code: string;
+  academic_calendar: "april_march" | "june_april" | string;
+  academic_year: string;
+  attendance_threshold: number;
+  udise_code?: string | null;
+  affiliation_no?: string | null;
+  city?: string | null;
+  address?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+}
+
+export interface BootstrapAuthState {
+  vault_initialized: boolean;
+  vault_unlocked: boolean;
+  setup_completed: boolean;
+  needs_legacy_migration: boolean;
+  organization_profile: OrganizationProfile | null;
+  active_session: ActiveUserSession | null;
+  available_profiles: UserProfilePublic[];
+  require_profile_login_on_launch: boolean;
+}
+
+export interface InitialTeacherInput {
+  display_name: string;
+  role: RoleKey;
+  raw_pin: string;
+  designation?: string | null;
+  email?: string | null;
+  subjects: string[];
+}
+
+export interface CompleteInitialSetupInput {
+  organization: OrganizationProfile;
+  admin_name: string;
+  admin_designation?: string | null;
+  admin_email?: string | null;
+  admin_pin: string;
+  initial_teachers: InitialTeacherInput[];
+  load_demo_dataset: boolean;
+  require_profile_login_on_launch: boolean;
+}
+
+export interface AdminUpsertStaffInput {
+  id?: string | null;
+  display_name: string;
+  role: RoleKey;
+  designation?: string | null;
+  email?: string | null;
+  employee_code?: string | null;
+  linked_teacher_id?: string | null;
+  assigned_class_ids: string[];
+  assigned_subjects: string[];
+  is_active: number;
+  raw_pin?: string | null;
+  create_linked_teacher: boolean;
 }
 
 export interface YearRolloverPlan {
@@ -2034,4 +2181,206 @@ export interface PyqSyncResult {
   adapter_mode: string;
   portal_url: string;
   warning?: string | null;
+}
+
+// ── School LAN Wi-Fi Multi-Teacher Access Types ───────────────────────────────
+
+export type AppTransportMode = "local_tauri" | "lan_desktop_client" | "lan_browser_client";
+
+export interface LanConnectedDeviceView {
+  session_id: string;
+  profile_id: string;
+  display_name: string;
+  role: string;
+  peer_ip: string;
+  device_label: string;
+  client_kind: "desktop_app" | "web_browser" | string;
+  connected_at: string;
+  last_seen_at: string;
+}
+
+export interface SchoolLanHostStatus {
+  running: boolean;
+  host_ip: string;
+  port: number;
+  join_code: string;
+  school_name: string;
+  url: string;
+  idle_timeout_mins: number;
+  allow_teachers_start_student_lan: boolean;
+  active_sessions: LanConnectedDeviceView[];
+}
+
+export interface CloudflareTunnelStatus {
+  running: boolean;
+  starting: boolean;
+  public_url: string | null;
+  target_port: number;
+  started_at: string | null;
+  cloudflared_available: boolean;
+  cloudflared_path: string | null;
+  install_hint: string;
+  last_error: string | null;
+}
+
+export interface LanClientStatus {
+  connected: boolean;
+  host_url: string;
+  school_name: string;
+  host_ip: string;
+  port: number;
+  signed_in_user: ActiveUserSession | null;
+}
+
+export interface DiscoveredLanHost {
+  protocol: string;
+  school_name: string;
+  host_ip: string;
+  port: number;
+  app_version: string;
+  requires_join_code: boolean;
+}
+
+export interface LanHostHealth {
+  status: string;
+  school_name: string;
+  port: number;
+  version: string;
+  requires_join_code: boolean;
+  server_time: string;
+}
+
+export interface LanStaffProfilePublic {
+  id: string;
+  display_name: string;
+  role: RoleKey;
+  designation?: string | null;
+  assigned_subjects: string[];
+  has_pin: boolean;
+}
+
+export interface LanUploadResult {
+  file_ref: string;
+  filename: string;
+  size_bytes: number;
+}
+
+export interface LanDownloadTicket {
+  download_ticket: string;
+  filename: string;
+  size_bytes: number;
+  expires_at: string;
+}
+
+export type LanSyncEvent =
+  | { type: "invalidate"; scope: string; actor_id: string }
+  | { type: "session_revoked"; session_id: string };
+
+// ─── Hybrid Cloudflare Edge, Staff Collab & Cloud-Folder Bridge ─────────
+
+export interface CloudflareEdgeConfig {
+  account_id: string;
+  worker_name: string;
+  worker_url: string;
+  d1_database_id: string;
+  d1_database_name: string;
+  region_hint: string;
+  deployed_at: string;
+  ics_feed_token: string;
+  last_calendar_published_at?: string | null;
+}
+
+export interface CloudflareEdgeStatus {
+  configured: boolean;
+  has_api_token: boolean;
+  has_sync_secret: boolean;
+  config: CloudflareEdgeConfig | null;
+  ics_feed_url: string | null;
+}
+
+export interface CfDeployRequest {
+  account_id: string;
+  api_token: string;
+  worker_prefix: string;
+  region_hint: string;
+}
+
+export interface CfDeployProgress {
+  step: number;
+  total_steps: number;
+  percent: number;
+  stage: string;
+  message: string;
+}
+
+export interface CfHealthReport {
+  ok: boolean;
+  d1_ok: boolean;
+  latency_ms: number;
+  version?: string | null;
+  region?: string | null;
+  worker_url: string;
+  error?: string | null;
+}
+
+export interface EdgeWsConnectInfo {
+  worker_url: string;
+  ws_base_url: string;
+  sync_secret: string;
+  configured: boolean;
+}
+
+export interface EdgeChannel {
+  id: string;
+  name: string;
+  kind: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface EdgeMessage {
+  id: string;
+  channel_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_role: string;
+  body: string;
+  attachment_ref?: string | null;
+  created_at: string;
+}
+
+export interface EdgeSticky {
+  id: string;
+  column_id: "todo" | "doing" | "done" | string;
+  title: string;
+  notes: string;
+  assignee_name?: string | null;
+  color: string;
+  updated_by: string;
+  updated_at: string;
+  deleted: number;
+}
+
+export interface DetectedCloudFolder {
+  provider: string;
+  label: string;
+  path: string;
+  exists: boolean;
+}
+
+export interface CloudBridgeConfig {
+  folder_path: string;
+  provider: string;
+  auto_backup: boolean;
+  enabled: boolean;
+  updated_at: string;
+  last_synced_at?: string | null;
+}
+
+export interface CloudBridgeStatus {
+  configured: boolean;
+  config: CloudBridgeConfig | null;
+  file_count: number;
+  subfolders_ready: boolean;
+  last_change_at?: string | null;
 }

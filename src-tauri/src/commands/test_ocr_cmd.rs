@@ -198,18 +198,16 @@ pub fn upload_submission_pdf(
     })
 }
 
-#[tauri::command]
-pub fn check_indic_ocr_runtime() -> Result<crate::engines::ocr_pipeline::OcrRuntimeStatus, AppError> {
+pub(crate) fn check_indic_ocr_runtime_lan_core() -> Result<crate::engines::ocr_pipeline::OcrRuntimeStatus, AppError> {
     Ok(crate::engines::ocr_pipeline::check_ocr_runtime_status())
 }
 
 #[tauri::command]
-pub async fn run_submission_ocr(
-    state: State<'_, AppState>,
-    submission_id: String,
-    languages: Vec<String>,
-    engine: Option<String>,
-) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+pub fn check_indic_ocr_runtime() -> Result<crate::engines::ocr_pipeline::OcrRuntimeStatus, AppError> {
+    crate::commands::test_ocr_cmd::check_indic_ocr_runtime_lan_core()
+}
+
+pub(crate) async fn run_submission_ocr_lan_core(state: &AppState, submission_id: String, languages: Vec<String>, engine: Option<String>) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
     let (mut sub, test_qs, pdf_abs) = state.with_pool(|pool| {
         let sub_doc: JsonDocument<TestSubmissionPayload> =
             get_json(pool, Table::TestSubmissions, &submission_id)?
@@ -318,11 +316,16 @@ pub async fn run_submission_ocr(
 }
 
 #[tauri::command]
-pub fn save_submission_markups(
+pub async fn run_submission_ocr(
     state: State<'_, AppState>,
     submission_id: String,
-    page_markups: Vec<crate::domain::ncert::NcertMarkup>,
+    languages: Vec<String>,
+    engine: Option<String>,
 ) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+    crate::commands::test_ocr_cmd::run_submission_ocr_lan_core(&state, submission_id, languages, engine).await
+}
+
+pub(crate) fn save_submission_markups_lan_core(state: &AppState, submission_id: String, page_markups: Vec<crate::domain::ncert::NcertMarkup>) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TestSubmissionPayload> =
             get_json(pool, Table::TestSubmissions, &submission_id)?
@@ -335,12 +338,15 @@ pub fn save_submission_markups(
 }
 
 #[tauri::command]
-pub fn approve_submission_grade(
+pub fn save_submission_markups(
     state: State<'_, AppState>,
     submission_id: String,
-    answers: Vec<SubmissionAnswer>,
-    teacher_id: String,
+    page_markups: Vec<crate::domain::ncert::NcertMarkup>,
 ) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+    crate::commands::test_ocr_cmd::save_submission_markups_lan_core(&state, submission_id, page_markups)
+}
+
+pub(crate) fn approve_submission_grade_lan_core(state: &AppState, submission_id: String, answers: Vec<SubmissionAnswer>, teacher_id: String) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
     state.with_pool(|pool| {
         let mut sub: JsonDocument<TestSubmissionPayload> =
             get_json(pool, Table::TestSubmissions, &submission_id)?
@@ -366,10 +372,16 @@ pub fn approve_submission_grade(
 }
 
 #[tauri::command]
-pub fn read_submission_pdf_bytes(
+pub fn approve_submission_grade(
     state: State<'_, AppState>,
     submission_id: String,
-) -> Result<Vec<u8>, AppError> {
+    answers: Vec<SubmissionAnswer>,
+    teacher_id: String,
+) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+    crate::commands::test_ocr_cmd::approve_submission_grade_lan_core(&state, submission_id, answers, teacher_id)
+}
+
+pub(crate) fn read_submission_pdf_bytes_lan_core(state: &AppState, submission_id: String) -> Result<Vec<u8>, AppError> {
     let rel_path = state.with_pool(|pool| {
         let sub: JsonDocument<TestSubmissionPayload> =
             get_json(pool, Table::TestSubmissions, &submission_id)?
@@ -378,6 +390,14 @@ pub fn read_submission_pdf_bytes(
     })?;
     let pdf_abs = safe_vault_join(&state.vault_root, &rel_path)?;
     Ok(std::fs::read(&pdf_abs)?)
+}
+
+#[tauri::command]
+pub fn read_submission_pdf_bytes(
+    state: State<'_, AppState>,
+    submission_id: String,
+) -> Result<Vec<u8>, AppError> {
+    crate::commands::test_ocr_cmd::read_submission_pdf_bytes_lan_core(&state, submission_id)
 }
 
 #[tauri::command]
@@ -395,10 +415,7 @@ pub struct OcrWorkbenchBundle {
     pub students: Vec<JsonDocument<crate::domain::lms::StudentPayload>>,
 }
 
-#[tauri::command]
-pub fn get_ocr_workbench_bundle(
-    state: State<'_, AppState>,
-) -> Result<OcrWorkbenchBundle, AppError> {
+pub(crate) fn get_ocr_workbench_bundle_lan_core(state: &AppState) -> Result<OcrWorkbenchBundle, AppError> {
     state.with_pool(|pool| {
         Ok(OcrWorkbenchBundle {
             submissions: list_json(pool, Table::TestSubmissions)?,
@@ -410,10 +427,13 @@ pub fn get_ocr_workbench_bundle(
 }
 
 #[tauri::command]
-pub fn populate_submission_manual_sheet(
+pub fn get_ocr_workbench_bundle(
     state: State<'_, AppState>,
-    submission_id: String,
-) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+) -> Result<OcrWorkbenchBundle, AppError> {
+    crate::commands::test_ocr_cmd::get_ocr_workbench_bundle_lan_core(&state)
+}
+
+pub(crate) fn populate_submission_manual_sheet_lan_core(state: &AppState, submission_id: String) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
     state.with_pool(|pool| {
         let mut sub: JsonDocument<TestSubmissionPayload> =
             get_json(pool, Table::TestSubmissions, &submission_id)?
@@ -459,6 +479,14 @@ pub fn populate_submission_manual_sheet(
         get_json(pool, Table::TestSubmissions, &submission_id)?
             .ok_or_else(|| AppError::NotFound("Submission not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn populate_submission_manual_sheet(
+    state: State<'_, AppState>,
+    submission_id: String,
+) -> Result<JsonDocument<TestSubmissionPayload>, AppError> {
+    crate::commands::test_ocr_cmd::populate_submission_manual_sheet_lan_core(&state, submission_id)
 }
 
 fn csv_escape(s: &str) -> String {
@@ -806,13 +834,7 @@ fn translate_text_via_rust_translate(
         .map_err(|e| AppError::Network(format!("Translation failed: {e}")))
 }
 
-#[tauri::command]
-pub async fn translate_test_question(
-    state: State<'_, AppState>,
-    question_id: String,
-    target_lang: String,
-    save_as_copy: bool,
-) -> Result<JsonDocument<QuestionPayload>, AppError> {
+pub(crate) async fn translate_test_question_lan_core(state: &AppState, question_id: String, target_lang: String, save_as_copy: bool) -> Result<JsonDocument<QuestionPayload>, AppError> {
     let (mut q, sarvam_key): (JsonDocument<QuestionPayload>, Option<String>) =
         state.with_pool(|pool| {
             let q_doc = get_json(pool, Table::Questions, &question_id)?
@@ -849,11 +871,16 @@ pub async fn translate_test_question(
 }
 
 #[tauri::command]
-pub async fn translate_entire_test_paper(
+pub async fn translate_test_question(
     state: State<'_, AppState>,
-    test_id: String,
+    question_id: String,
     target_lang: String,
-) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+    save_as_copy: bool,
+) -> Result<JsonDocument<QuestionPayload>, AppError> {
+    crate::commands::test_ocr_cmd::translate_test_question_lan_core(&state, question_id, target_lang, save_as_copy).await
+}
+
+pub(crate) async fn translate_entire_test_paper_lan_core(state: &AppState, test_id: String, target_lang: String) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
     let (mut test, all_q, sarvam_key) = state.with_pool(|pool| {
         let t: JsonDocument<TestExamPayload> = get_json(pool, Table::TestsExams, &test_id)?
             .ok_or_else(|| AppError::NotFound("Test not found".into()))?;
@@ -896,6 +923,15 @@ pub async fn translate_entire_test_paper(
     })
 }
 
+#[tauri::command]
+pub async fn translate_entire_test_paper(
+    state: State<'_, AppState>,
+    test_id: String,
+    target_lang: String,
+) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+    crate::commands::test_ocr_cmd::translate_entire_test_paper_lan_core(&state, test_id, target_lang).await
+}
+
 fn collect_exam_questions(
     pool: &crate::storage::db::DbPool,
     test: &TestExamPayload,
@@ -917,11 +953,7 @@ fn collect_exam_questions(
     Ok(picked)
 }
 
-#[tauri::command]
-pub fn parse_bulk_questions_text(
-    raw_text: String,
-    defaults: Option<crate::engines::question_parser::BulkImportDefaults>,
-) -> Result<crate::engines::question_parser::BulkParseResult, AppError> {
+pub(crate) fn parse_bulk_questions_text_lan_core(raw_text: String, defaults: Option<crate::engines::question_parser::BulkImportDefaults>) -> Result<crate::engines::question_parser::BulkParseResult, AppError> {
     let defs = defaults.unwrap_or_default();
     Ok(crate::engines::question_parser::parse_bulk_questions_text(
         &raw_text, &defs,
@@ -929,10 +961,14 @@ pub fn parse_bulk_questions_text(
 }
 
 #[tauri::command]
-pub fn commit_bulk_questions(
-    state: State<'_, AppState>,
-    questions: Vec<QuestionPayload>,
-) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+pub fn parse_bulk_questions_text(
+    raw_text: String,
+    defaults: Option<crate::engines::question_parser::BulkImportDefaults>,
+) -> Result<crate::engines::question_parser::BulkParseResult, AppError> {
+    crate::commands::test_ocr_cmd::parse_bulk_questions_text_lan_core(raw_text, defaults)
+}
+
+pub(crate) fn commit_bulk_questions_lan_core(state: &AppState, questions: Vec<QuestionPayload>) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
     state.with_pool(|pool| {
         let mut created = Vec::with_capacity(questions.len());
         for payload in questions {
@@ -955,17 +991,28 @@ pub fn commit_bulk_questions(
 }
 
 #[tauri::command]
-pub fn import_refloow_json_questions(
-    json_text: String,
-    defaults: Option<crate::engines::question_parser::BulkImportDefaults>,
-) -> Result<crate::engines::question_parser::BulkParseResult, AppError> {
+pub fn commit_bulk_questions(
+    state: State<'_, AppState>,
+    questions: Vec<QuestionPayload>,
+) -> Result<Vec<JsonDocument<QuestionPayload>>, AppError> {
+    crate::commands::test_ocr_cmd::commit_bulk_questions_lan_core(&state, questions)
+}
+
+pub(crate) fn import_refloow_json_questions_lan_core(json_text: String, defaults: Option<crate::engines::question_parser::BulkImportDefaults>) -> Result<crate::engines::question_parser::BulkParseResult, AppError> {
     let defs = defaults.unwrap_or_default();
     crate::engines::question_parser::parse_refloow_json_questions(&json_text, &defs)
         .map_err(AppError::Validation)
 }
 
 #[tauri::command]
-pub fn export_exam_json(state: State<'_, AppState>, test_id: String) -> Result<String, AppError> {
+pub fn import_refloow_json_questions(
+    json_text: String,
+    defaults: Option<crate::engines::question_parser::BulkImportDefaults>,
+) -> Result<crate::engines::question_parser::BulkParseResult, AppError> {
+    crate::commands::test_ocr_cmd::import_refloow_json_questions_lan_core(json_text, defaults)
+}
+
+pub(crate) fn export_exam_json_lan_core(state: &AppState, test_id: String) -> Result<String, AppError> {
     state.with_pool(|pool| {
         let test: JsonDocument<TestExamPayload> = get_json(pool, Table::TestsExams, &test_id)?
             .ok_or_else(|| AppError::NotFound("Test not found".into()))?;
@@ -978,11 +1025,11 @@ pub fn export_exam_json(state: State<'_, AppState>, test_id: String) -> Result<S
 }
 
 #[tauri::command]
-pub fn start_interactive_quiz_session(
-    state: State<'_, AppState>,
-    test_id: String,
-    seed: Option<u64>,
-) -> Result<crate::engines::quiz_engine::QuizSession, AppError> {
+pub fn export_exam_json(state: State<'_, AppState>, test_id: String) -> Result<String, AppError> {
+    crate::commands::test_ocr_cmd::export_exam_json_lan_core(&state, test_id)
+}
+
+pub(crate) fn start_interactive_quiz_session_lan_core(state: &AppState, test_id: String, seed: Option<u64>) -> Result<crate::engines::quiz_engine::QuizSession, AppError> {
     let actual_seed = seed.unwrap_or_else(|| Utc::now().timestamp_millis() as u64);
     state.with_pool(|pool| {
         let test: JsonDocument<TestExamPayload> = get_json(pool, Table::TestsExams, &test_id)?
@@ -999,13 +1046,15 @@ pub fn start_interactive_quiz_session(
 }
 
 #[tauri::command]
-pub fn grade_interactive_quiz_attempt(
+pub fn start_interactive_quiz_session(
     state: State<'_, AppState>,
     test_id: String,
-    seed: u64,
-    answers: Vec<crate::engines::quiz_engine::QuizAnswerSubmission>,
-    student_id: Option<String>,
-) -> Result<crate::engines::quiz_engine::QuizAttemptResult, AppError> {
+    seed: Option<u64>,
+) -> Result<crate::engines::quiz_engine::QuizSession, AppError> {
+    crate::commands::test_ocr_cmd::start_interactive_quiz_session_lan_core(&state, test_id, seed)
+}
+
+pub(crate) fn grade_interactive_quiz_attempt_lan_core(state: &AppState, test_id: String, seed: u64, answers: Vec<crate::engines::quiz_engine::QuizAnswerSubmission>, student_id: Option<String>) -> Result<crate::engines::quiz_engine::QuizAttemptResult, AppError> {
     state.with_pool(|pool| {
         let test: JsonDocument<TestExamPayload> = get_json(pool, Table::TestsExams, &test_id)?
             .ok_or_else(|| AppError::NotFound("Test not found".into()))?;
@@ -1059,6 +1108,17 @@ pub fn grade_interactive_quiz_attempt(
 
         Ok(result)
     })
+}
+
+#[tauri::command]
+pub fn grade_interactive_quiz_attempt(
+    state: State<'_, AppState>,
+    test_id: String,
+    seed: u64,
+    answers: Vec<crate::engines::quiz_engine::QuizAnswerSubmission>,
+    student_id: Option<String>,
+) -> Result<crate::engines::quiz_engine::QuizAttemptResult, AppError> {
+    crate::commands::test_ocr_cmd::grade_interactive_quiz_attempt_lan_core(&state, test_id, seed, answers, student_id)
 }
 
 #[tauri::command]

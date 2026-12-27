@@ -1,4 +1,4 @@
-import { isTauriRuntime, tauriApi } from "./tauriApi";
+import { shouldUseRemoteOrTauri, tauriApi } from "./tauriApi";
 
 /**
  * 100% offline, zero-rate-limit script conversion across all 22 Indian languages.
@@ -11,7 +11,7 @@ export async function convertIndicScriptOffline(
 ): Promise<string> {
   const trimmed = text.trim();
   if (!trimmed) return text;
-  if (!isTauriRuntime()) {
+  if (!shouldUseRemoteOrTauri()) {
     return text;
   }
   try {

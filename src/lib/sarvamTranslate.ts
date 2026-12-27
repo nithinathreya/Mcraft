@@ -1,4 +1,4 @@
-import { isTauriRuntime, tauriApi } from "./tauriApi";
+import { shouldUseRemoteOrTauri, tauriApi } from "./tauriApi";
 
 export const SARVAM_API_KEY_SETTING = "sarvam_api_key";
 
@@ -36,8 +36,8 @@ export async function translateTextWithSarvam(
 ): Promise<string> {
   const trimmed = text.trim();
   if (!trimmed) return text;
-  if (!isTauriRuntime()) {
-    throw new Error("Sarvam AI translation requires the MCraft desktop app (Rust backend).");
+  if (!shouldUseRemoteOrTauri()) {
+    throw new Error("Sarvam AI translation requires a connected MCraft backend.");
   }
 
   const target = toSarvamLanguageCode(targetLangShortCode);

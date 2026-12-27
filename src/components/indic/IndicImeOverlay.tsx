@@ -33,7 +33,7 @@ export const IndicImeOverlay: React.FC<IndicImeOverlayProps> = ({
           <button
             key={`${c.word}_${idx}`}
             type="button"
-            onMouseDown={(e) => {
+            onPointerDown={(e) => {
               e.preventDefault();
               onPick(c.word);
             }}
@@ -56,7 +56,7 @@ export const IndicImeOverlay: React.FC<IndicImeOverlayProps> = ({
       )}
       <button
         type="button"
-        onMouseDown={(e) => {
+        onPointerDown={(e) => {
           e.preventDefault();
           onCancel();
         }}

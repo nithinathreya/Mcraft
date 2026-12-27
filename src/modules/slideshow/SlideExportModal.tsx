@@ -2,8 +2,9 @@ import React, { useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Download, Loader2, X } from "lucide-react";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { downloadTicketForCurrentMode } from "@/lib/lanFileTransfer";
 import { formatSlideError } from "./slideBridge";
-import type { SlideDeckRecord, SlideExportRequest } from "@/lib/types";
+import type { LanDownloadTicket, SlideDeckRecord, SlideExportRequest } from "@/lib/types";
 
 interface SlideExportModalProps {
   deck: SlideDeckRecord;
@@ -84,7 +85,20 @@ export const SlideExportModal: React.FC<SlideExportModalProps> = ({
               gif_seconds_per_slide: format === "gif" ? gifSeconds : undefined,
               gif_loop: format === "gif" ? gifLoop : undefined,
             });
-      onSuccess(`Exported ${format.toUpperCase()} (${Math.max(1, Math.round(res.bytes / 1024))} KB) → ${res.path}`);
+      const maybeTicket = res as Partial<LanDownloadTicket> & { path: string; bytes: number };
+      if (maybeTicket.download_ticket && maybeTicket.filename) {
+        await downloadTicketForCurrentMode({
+          download_ticket: maybeTicket.download_ticket,
+          filename: maybeTicket.filename,
+          size_bytes: maybeTicket.size_bytes ?? res.bytes,
+          expires_at: maybeTicket.expires_at ?? "",
+        });
+        onSuccess(
+          `Downloaded ${format.toUpperCase()} (${Math.max(1, Math.round(res.bytes / 1024))} KB) — ${maybeTicket.filename}`
+        );
+      } else {
+        onSuccess(`Exported ${format.toUpperCase()} (${Math.max(1, Math.round(res.bytes / 1024))} KB) → ${res.path}`);
+      }
       onClose();
     } catch (err) {
       setError(formatSlideError(err));

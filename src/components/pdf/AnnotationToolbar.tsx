@@ -100,8 +100,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
         ];
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
-      <div className="flex flex-wrap items-center gap-1">
+    <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs sm:px-3 sm:py-2">
+      <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar lg:flex-wrap lg:overflow-visible">
         {tools.map((item) => {
           const Icon = item.icon;
           const active = tool === item.id;
@@ -111,7 +111,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               type="button"
               onClick={() => onSelectTool(item.id)}
               title={item.label}
-              className={`inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1.5 font-medium transition sm:py-1 ${
                 active
                   ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -123,17 +123,17 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           );
         })}
 
-        <div className="mx-1 h-4 w-px bg-[var(--border-default)]" />
+        <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-default)]" />
 
         {/* Sign / Stamps & Equation */}
         <button
           type="button"
           onClick={onOpenSignPad}
           title="Signature & Classroom Stamps (✓, ✗, ½, Board Imp.)"
-          className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:py-1"
         >
           <PenTool className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-          <span>Sign / Stamp</span>
+          <span className="whitespace-nowrap">Sign</span>
         </button>
 
         {!compactGrading && (
@@ -141,17 +141,16 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             type="button"
             onClick={onOpenEquationModal}
             title="Place Math / Science Equation Stamp"
-            className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:py-1"
           >
             <Sigma className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
             <span className="hidden lg:inline">Equation</span>
           </button>
         )}
-      </div>
 
-      {/* Right Controls: Colors, Stroke Width, Undo/Redo, Export */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1">
+        <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-default)]" />
+
+        <div className="flex shrink-0 items-center gap-1">
           {COLORS.map((c) => (
             <button
               key={c.hex}
@@ -159,14 +158,14 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               onClick={() => onChangeColor(c.hex)}
               title={c.name}
               style={{ backgroundColor: c.hex }}
-              className={`h-4 w-4 rounded-full border border-black/15 ${
+              className={`h-5 w-5 rounded-full border border-black/15 sm:h-4 sm:w-4 ${
                 color === c.hex ? "ring-2 ring-[var(--accent-primary)] ring-offset-1" : ""
               }`}
             />
           ))}
         </div>
 
-        <label className="hidden items-center gap-1 text-[11px] text-[var(--text-muted)] sm:flex">
+        <label className="hidden shrink-0 items-center gap-1 text-[11px] text-[var(--text-muted)] sm:flex">
           <span>Size</span>
           <input
             type="range"
@@ -178,13 +177,13 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           />
         </label>
 
-        <div className="flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             disabled={!canUndo}
             onClick={onUndo}
             title="Undo (⌘Z)"
-            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 sm:p-1"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -193,26 +192,29 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             disabled={!canRedo}
             onClick={onRedo}
             title="Redo (⌘⇧Z)"
-            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+            className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 sm:p-1"
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
         </div>
+      </div>
 
-        {/* Export Dropdown */}
-        <div className="relative">
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={() => setExportMenuOpen((o) => !o)}
-            className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>{exporting ? "Exporting…" : "Export PDF"}</span>
-            <ChevronDown className="h-3 w-3" />
-          </button>
+      {/* Pinned Export Dropdown (outside overflow-x-auto so menu never clips on phones) */}
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={() => setExportMenuOpen((o) => !o)}
+          className="inline-flex items-center gap-1 rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60 sm:gap-1.5 sm:py-1"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{exporting ? "Exporting…" : "Export PDF"}</span>
+          <ChevronDown className="h-3 w-3" />
+        </button>
 
-          {exportMenuOpen && (
+        {exportMenuOpen && (
+          <>
+            <div className="fixed inset-0 z-30" onClick={() => setExportMenuOpen(false)} />
             <div
               onMouseLeave={() => setExportMenuOpen(false)}
               className="absolute right-0 top-full z-40 mt-1 w-56 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] py-1 shadow-[var(--shadow-float)]"
@@ -259,8 +261,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 Add Watermark &amp; Export…
               </button>
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
     </div>
   );

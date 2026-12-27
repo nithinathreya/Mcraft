@@ -15,7 +15,9 @@ import {
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
-import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { useAppStore } from "@/store/appStore";
+import { hasPermission } from "@/lib/rbac";
+import { shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type {
   CourseClassPayload,
   JsonDocument,
@@ -91,16 +93,37 @@ const DEFAULT_PERIODS: PeriodSlotDef[] = generateEightPeriodsSchedule({
 });
 
 export const TimetableView: React.FC = () => {
+  const { activeSession } = useAppStore();
+  const canManageTimetable = hasPermission(activeSession, "manage_timetable");
   const [timetables, setTimetables] = useState<JsonDocument<TimetablePayload>[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
-  const [viewMode, setViewMode] = useState<"master" | "teacher" | "class" | "room">("master");
+  const [viewMode, setViewMode] = useState<"master" | "teacher" | "class" | "room">(
+    canManageTimetable ? "master" : "teacher"
+  );
+  const [selectedDay, setSelectedDay] = useState<string>(() => {
+    const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const today = names[new Date().getDay()];
+    return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].includes(today) ? today : "Mon";
+  });
+  const [forceWeekGrid, setForceWeekGrid] = useState(false);
   const [studioTab, setStudioTab] = useState<
     "grid" | "generate" | "conflicts" | "rooms" | "proxy" | "reports"
   >("grid");
-  const [scheduleStatus, setScheduleStatus] = useState<"draft" | "published">("draft");
-  const [filterValue, setFilterValue] = useState<string>("All");
+  const [scheduleStatus, setScheduleStatus] = useState<"draft" | "published">(
+    canManageTimetable ? "draft" : "published"
+  );
+  const [filterValue, setFilterValue] = useState<string>(
+    canManageTimetable ? "All" : activeSession?.display_name || "All"
+  );
+
+  useEffect(() => {
+    if (!canManageTimetable) {
+      setScheduleStatus("published");
+      setStudioTab("grid");
+    }
+  }, [canManageTimetable]);
   const [icsPreview, setIcsPreview] = useState<string | null>(null);
   const [savedTeachers, setSavedTeachers] = useState<JsonDocument<TeacherPayload>[]>([]);
   const [savedClasses, setSavedClasses] = useState<JsonDocument<CourseClassPayload>[]>([]);
@@ -207,7 +230,7 @@ export const TimetableView: React.FC = () => {
     if (!activeDoc) return;
     setSaveStatus("saving");
     try {
-      if (isTauriRuntime()) {
+      if (shouldUseRemoteOrTauri()) {
         const saved = await tauriApi.buildEightPeriodSchedule({
           timetableId: activeDoc.id,
           startTime: nextCfg.startTime,
@@ -312,7 +335,7 @@ export const TimetableView: React.FC = () => {
         (e) => e.day === targetDay && e.period_index === targetPeriodIndex
       );
 
-      if (isTauriRuntime()) {
+      if (shouldUseRemoteOrTauri()) {
         setSaveStatus("saving");
         const saved = await tauriApi.swapTimetableSlots({
           timetableId: activeDoc.id,
@@ -572,7 +595,7 @@ export const TimetableView: React.FC = () => {
               )}
             </div>
 
-            {activeDoc && (
+            {activeDoc && canManageTimetable && (
               <input
                 value={activeDoc.payload.name}
                 onChange={(e) => {
@@ -588,30 +611,42 @@ export const TimetableView: React.FC = () => {
                 placeholder="Timetable name…"
               />
             )}
+            {activeDoc && !canManageTimetable && (
+              <span className="truncate px-2 text-sm font-semibold text-[var(--text-primary)]">
+                {activeDoc.payload.name}{" "}
+                <span className="ml-1.5 rounded-full bg-[var(--bg-active)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                  Published • Read-Only
+                </span>
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <div className="hidden lg:flex">
-              <SaveStatusBadge status={saveStatus} lastSavedAt={lastSavedAt} />
-            </div>
-            <button
-              type="button"
-              onClick={handleCreateNew}
-              title="New Timetable"
-              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">New</span>
-            </button>
-            {activeDoc && (
-              <button
-                type="button"
-                onClick={() => setDeleteConfirmOpen(true)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)]"
-                title="Delete Timetable"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+            {canManageTimetable && (
+              <>
+                <div className="hidden lg:flex">
+                  <SaveStatusBadge status={saveStatus} lastSavedAt={lastSavedAt} />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCreateNew}
+                  title="New Timetable"
+                  className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">New</span>
+                </button>
+                {activeDoc && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirmOpen(true)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)]"
+                    title="Delete Timetable"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -619,42 +654,46 @@ export const TimetableView: React.FC = () => {
         {/* Row 2: Status, Publish, View Mode, Print & ICS */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex h-8 items-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5 font-medium">
-              {(["draft", "published"] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setScheduleStatus(st)}
-                  className={`rounded-[var(--radius-sm)] px-2.5 py-1 capitalize ${
-                    scheduleStatus === st
-                      ? st === "published"
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                        : "bg-[var(--bg-active)] text-[var(--accent-primary)]"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
+            {canManageTimetable && (
+              <>
+                <div className="flex h-8 items-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5 font-medium">
+                  {(["draft", "published"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setScheduleStatus(st)}
+                      className={`rounded-[var(--radius-sm)] px-2.5 py-1 capitalize ${
+                        scheduleStatus === st
+                          ? st === "published"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-[var(--bg-active)] text-[var(--accent-primary)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
 
-            {scheduleStatus === "draft" ? (
-              <button
-                type="button"
-                onClick={handlePublish}
-                className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] bg-emerald-600 px-2.5 font-medium text-white hover:bg-emerald-700"
-                title="Validate zero hard conflicts and publish live"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" /> Publish
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleClonePublishedToDraft}
-                className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
-              >
-                Clone to Draft
-              </button>
+                {scheduleStatus === "draft" ? (
+                  <button
+                    type="button"
+                    onClick={handlePublish}
+                    className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] bg-emerald-600 px-2.5 font-medium text-white hover:bg-emerald-700"
+                    title="Validate zero hard conflicts and publish live"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Publish
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleClonePublishedToDraft}
+                    className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 font-medium hover:bg-[var(--bg-hover)]"
+                  >
+                    Clone to Draft
+                  </button>
+                )}
+              </>
             )}
 
             <div className="flex h-8 items-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5 font-medium">
@@ -719,35 +758,37 @@ export const TimetableView: React.FC = () => {
       </div>
 
       {/* Single-Row Scrollable Studio Sub-Tab Navigation */}
-      <div className="flex items-center gap-1 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs font-medium">
-        {(
-          [
-            ["grid", "Grid", "Schedule Grid"],
-            ["generate", "Generate", "Generate Wizard"],
-            ["conflicts", `Conflicts${hardConflictCount > 0 ? ` (${hardConflictCount})` : ""}`, `Conflicts${hardConflictCount > 0 ? ` (${hardConflictCount})` : ""}`],
-            ["rooms", "Rooms", "Rooms & Labs"],
-            ["proxy", "Proxy", "Proxy / Substitutions"],
-            ["reports", "Reports", "Reports & Exports"],
-          ] as const
-        ).map(([id, short, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setStudioTab(id)}
-            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--radius-sm)] px-3 py-1.5 transition ${
-              studioTab === id
-                ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-            }`}
-          >
-            {id === "conflicts" && hardConflictCount > 0 && (
-              <AlertTriangle className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden lg:inline">{label}</span>
-            <span className="lg:hidden">{short}</span>
-          </button>
-        ))}
-      </div>
+      {canManageTimetable && (
+        <div className="flex items-center gap-1 overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs font-medium">
+          {(
+            [
+              ["grid", "Grid", "Schedule Grid"],
+              ["generate", "Generate", "Generate Wizard"],
+              ["conflicts", `Conflicts${hardConflictCount > 0 ? ` (${hardConflictCount})` : ""}`, `Conflicts${hardConflictCount > 0 ? ` (${hardConflictCount})` : ""}`],
+              ["rooms", "Rooms", "Rooms & Labs"],
+              ["proxy", "Proxy", "Proxy / Substitutions"],
+              ["reports", "Reports", "Reports & Exports"],
+            ] as const
+          ).map(([id, short, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setStudioTab(id)}
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--radius-sm)] px-3 py-1.5 transition ${
+                studioTab === id
+                  ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {id === "conflicts" && hardConflictCount > 0 && (
+                <AlertTriangle className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden lg:inline">{label}</span>
+              <span className="lg:hidden">{short}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {studioTab === "generate" && activeDoc && (
         <TimetableGeneratorPanel
@@ -821,7 +862,7 @@ export const TimetableView: React.FC = () => {
         <>
 
       {/* Initial Time & Class Duration -> Auto-Generates 8 Periods */}
-      <SurfaceCard className="p-3.5">
+      {canManageTimetable && <SurfaceCard className="p-3.5">
         <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="space-y-1">
             <label className="block truncate text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
@@ -923,7 +964,7 @@ export const TimetableView: React.FC = () => {
             Reset Default
           </button>
         </div>
-      </SurfaceCard>
+      </SurfaceCard>}
 
       {autoGenNotice && (
         <div className="rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)]">
@@ -931,11 +972,113 @@ export const TimetableView: React.FC = () => {
         </div>
       )}
 
-      <SurfaceCard className="overflow-x-auto p-4">
+      {/* Phone Day-Agenda View (< md) with toggle to full matrix */}
+      <div className="space-y-3 md:hidden">
+        <div className="flex items-center justify-between gap-2">
+          <div className="no-scrollbar flex flex-1 gap-1.5 overflow-x-auto pb-0.5">
+            {DAYS.map((d) => {
+              const active = selectedDay === d;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setSelectedDay(d)}
+                  className={`min-h-[38px] shrink-0 rounded-full border px-3 text-xs font-semibold transition ${
+                    active
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                      : "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {d.slice(0, 3)}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setForceWeekGrid((v) => !v)}
+            className="shrink-0 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 text-[11px] font-medium"
+          >
+            {forceWeekGrid ? "Day View" : "Week Grid"}
+          </button>
+        </div>
+
+        {!forceWeekGrid && (
+          <div className="space-y-2">
+            {(activeDoc?.payload.periods ?? DEFAULT_PERIODS).map((p) => {
+              if (p.kind !== "class") {
+                return (
+                  <div
+                    key={`mob_${p.kind}_${p.index}`}
+                    className="rounded-[var(--radius-md)] border border-dashed border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2 text-center text-[11px] font-medium text-[var(--text-muted)]"
+                  >
+                    {p.start}–{p.end} ·{" "}
+                    {p.kind === "assembly"
+                      ? "Morning Assembly"
+                      : p.index === 91
+                      ? "Short Tiffin Break"
+                      : "Recess / Lunch"}
+                  </div>
+                );
+              }
+              const slot = entries.find((e) => e.day === selectedDay && e.period_index === p.index);
+              const visible =
+                slot &&
+                (viewMode === "master" ||
+                  filterValue === "All" ||
+                  (viewMode === "teacher" &&
+                    resolveTeacherName(slot.teacher_id).toLowerCase() ===
+                      resolveTeacherName(filterValue).toLowerCase()) ||
+                  (viewMode === "class" && slot.class_id === filterValue) ||
+                  (viewMode === "room" && slot.room_id === filterValue));
+              return (
+                <button
+                  key={`mob_p_${p.index}`}
+                  type="button"
+                  disabled={!canManageTimetable}
+                  onClick={() => {
+                    if (!canManageTimetable) return;
+                    setEditingCell({ day: selectedDay, periodIndex: p.index });
+                    setDraftSlot({
+                      subject_code: slot?.subject_code ?? "MATH",
+                      teacher_id: slot?.teacher_id ? resolveTeacherName(slot.teacher_id) : "",
+                      class_id: slot?.class_id ?? "",
+                      room_id: slot?.room_id ?? "",
+                    });
+                  }}
+                  className="flex min-h-[60px] w-full items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-left transition active:bg-[var(--bg-hover)] disabled:opacity-95"
+                >
+                  <div className="w-16 shrink-0 border-r border-[var(--border-subtle)] pr-2">
+                    <div className="font-mono text-xs font-bold text-[var(--accent-primary)]">
+                      P{p.index}
+                    </div>
+                    <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                      {p.start}
+                    </div>
+                  </div>
+                  {slot && visible ? (
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-semibold">{slot.subject_code}</div>
+                      <div className="truncate text-[11px] text-[var(--text-secondary)]">
+                        {slot.class_id} · {resolveTeacherName(slot.teacher_id)}
+                        {slot.room_id ? ` · ${slot.room_id}` : ""}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-[var(--text-muted)]">Free Period</div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <SurfaceCard className={`overflow-x-auto p-4 ${forceWeekGrid ? "block" : "hidden md:block"}`}>
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
-              <th className="p-2.5 text-start">Period</th>
+              <th className="sticky-col p-2.5 text-start">Period</th>
               {DAYS.map((d) => (
                 <th key={d} className="p-2.5 text-start">
                   {d}
@@ -968,7 +1111,7 @@ export const TimetableView: React.FC = () => {
               }
               return (
               <tr key={p.index} className="border-b border-[var(--border-subtle)] last:border-0">
-                <td className="p-2.5 font-mono text-xs text-[var(--text-muted)]">
+                <td className="sticky-col p-2.5 font-mono text-xs text-[var(--text-muted)]">
                   P{p.index} ({p.start}–{p.end})
                 </td>
                 {DAYS.map((d) => {
@@ -1006,7 +1149,8 @@ export const TimetableView: React.FC = () => {
                           role="button"
                           tabIndex={0}
                           onPointerDown={(e) => {
-                            if (e.button !== 0) return;
+                            // Touch devices use tap-to-edit so scrolling never triggers accidental drag
+                            if (!canManageTimetable || e.button !== 0 || e.pointerType === "touch") return;
                             pendingDragRef.current = {
                               day: d,
                               periodIndex: p.index,
@@ -1017,7 +1161,7 @@ export const TimetableView: React.FC = () => {
                             };
                           }}
                           onClick={() => {
-                            if (suppressNextClickRef.current) return;
+                            if (!canManageTimetable || suppressNextClickRef.current) return;
                             setEditingCell({ day: d, periodIndex: p.index });
                             setDraftSlot({
                               subject_code: slot.subject_code,
@@ -1026,7 +1170,9 @@ export const TimetableView: React.FC = () => {
                               room_id: slot.room_id,
                             });
                           }}
-                          className={`w-full select-none cursor-grab rounded-[var(--radius-md)] border-s-4 p-2 text-start transition hover:opacity-90 active:cursor-grabbing ${
+                          className={`w-full select-none rounded-[var(--radius-md)] border-s-4 p-2 text-start transition ${
+                            canManageTimetable ? "cursor-grab hover:opacity-90 active:cursor-grabbing" : "cursor-default"
+                          } ${
                             hasClash
                               ? "border-rose-600 bg-rose-500/15 ring-1 ring-rose-500"
                               : "border-[var(--accent-primary)] bg-[var(--bg-active)]"

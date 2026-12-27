@@ -11,16 +11,7 @@ use std::collections::HashMap;
 use tauri::State;
 use uuid::Uuid;
 
-#[tauri::command]
-pub fn generate_timetable(
-    state: State<'_, AppState>,
-    name: String,
-    scope_type: String,
-    academic_term: String,
-    working_days: Vec<String>,
-    periods: Vec<PeriodSlotDef>,
-    requirements: Vec<TimetableRequirement>,
-) -> Result<JsonDocument<TimetablePayload>, AppError> {
+pub(crate) fn generate_timetable_lan_core(state: &AppState, name: String, scope_type: String, academic_term: String, working_days: Vec<String>, periods: Vec<PeriodSlotDef>, requirements: Vec<TimetableRequirement>) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let teacher_docs: Vec<JsonDocument<TeacherPayload>> = list_json(pool, Table::Teachers)?;
         let teachers: HashMap<String, TeacherPayload> = teacher_docs
@@ -45,11 +36,29 @@ pub fn generate_timetable(
 }
 
 #[tauri::command]
+pub fn generate_timetable(
+    state: State<'_, AppState>,
+    name: String,
+    scope_type: String,
+    academic_term: String,
+    working_days: Vec<String>,
+    periods: Vec<PeriodSlotDef>,
+    requirements: Vec<TimetableRequirement>,
+) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_cmd::generate_timetable_lan_core(&state, name, scope_type, academic_term, working_days, periods, requirements)
+}
+
+#[tauri::command]
 pub fn save_timetable(
     state: State<'_, AppState>,
     id: Option<String>,
     payload: TimetablePayload,
 ) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(
+        &state,
+        crate::security::rbac::Permission::ManageTimetable,
+    )?;
     let doc_id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     state.with_pool(|pool| {
         upsert_json(pool, Table::Timetables, &doc_id, 1, &payload)?;
@@ -65,12 +74,7 @@ pub fn list_timetables(
     state.with_pool(|pool| list_json(pool, Table::Timetables))
 }
 
-#[tauri::command]
-pub fn get_teacher_timetable(
-    state: State<'_, AppState>,
-    timetable_id: String,
-    teacher_id: String,
-) -> Result<Vec<TimetableEntry>, AppError> {
+pub(crate) fn get_teacher_timetable_lan_core(state: &AppState, timetable_id: String, teacher_id: String) -> Result<Vec<TimetableEntry>, AppError> {
     state.with_pool(|pool| {
         let doc: JsonDocument<TimetablePayload> = get_json(pool, Table::Timetables, &timetable_id)?
             .ok_or_else(|| AppError::NotFound("Timetable not found".into()))?;
@@ -84,11 +88,15 @@ pub fn get_teacher_timetable(
 }
 
 #[tauri::command]
-pub fn get_class_timetable(
+pub fn get_teacher_timetable(
     state: State<'_, AppState>,
     timetable_id: String,
-    class_id: String,
+    teacher_id: String,
 ) -> Result<Vec<TimetableEntry>, AppError> {
+    crate::commands::timetable_cmd::get_teacher_timetable_lan_core(&state, timetable_id, teacher_id)
+}
+
+pub(crate) fn get_class_timetable_lan_core(state: &AppState, timetable_id: String, class_id: String) -> Result<Vec<TimetableEntry>, AppError> {
     state.with_pool(|pool| {
         let doc: JsonDocument<TimetablePayload> = get_json(pool, Table::Timetables, &timetable_id)?
             .ok_or_else(|| AppError::NotFound("Timetable not found".into()))?;
@@ -102,14 +110,15 @@ pub fn get_class_timetable(
 }
 
 #[tauri::command]
-pub fn suggest_proxy_teacher(
+pub fn get_class_timetable(
     state: State<'_, AppState>,
     timetable_id: String,
-    day: String,
-    period_index: u32,
-    absent_teacher_id: String,
-    subject_code: String,
-) -> Result<Vec<ProxyCandidate>, AppError> {
+    class_id: String,
+) -> Result<Vec<TimetableEntry>, AppError> {
+    crate::commands::timetable_cmd::get_class_timetable_lan_core(&state, timetable_id, class_id)
+}
+
+pub(crate) fn suggest_proxy_teacher_lan_core(state: &AppState, timetable_id: String, day: String, period_index: u32, absent_teacher_id: String, subject_code: String) -> Result<Vec<ProxyCandidate>, AppError> {
     state.with_pool(|pool| {
         let doc: JsonDocument<TimetablePayload> = get_json(pool, Table::Timetables, &timetable_id)?
             .ok_or_else(|| AppError::NotFound("Timetable not found".into()))?;
@@ -128,6 +137,18 @@ pub fn suggest_proxy_teacher(
             &teachers,
         ))
     })
+}
+
+#[tauri::command]
+pub fn suggest_proxy_teacher(
+    state: State<'_, AppState>,
+    timetable_id: String,
+    day: String,
+    period_index: u32,
+    absent_teacher_id: String,
+    subject_code: String,
+) -> Result<Vec<ProxyCandidate>, AppError> {
+    crate::commands::timetable_cmd::suggest_proxy_teacher_lan_core(&state, timetable_id, day, period_index, absent_teacher_id, subject_code)
 }
 
 fn parse_hhmm(hhmm: &str) -> i32 {
@@ -198,16 +219,7 @@ pub fn compute_eight_period_slots(
     slots
 }
 
-#[tauri::command]
-pub fn build_eight_period_schedule(
-    state: State<'_, AppState>,
-    timetable_id: String,
-    start_time: String,
-    period_minutes: u32,
-    assembly_minutes: u32,
-    tiffin_minutes: u32,
-    lunch_minutes: u32,
-) -> Result<JsonDocument<TimetablePayload>, AppError> {
+pub(crate) fn build_eight_period_schedule_lan_core(state: &AppState, timetable_id: String, start_time: String, period_minutes: u32, assembly_minutes: u32, tiffin_minutes: u32, lunch_minutes: u32) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> = get_json(pool, Table::Timetables, &timetable_id)?
             .ok_or_else(|| AppError::NotFound("Timetable not found".into()))?;
@@ -225,14 +237,20 @@ pub fn build_eight_period_schedule(
 }
 
 #[tauri::command]
-pub fn swap_timetable_slots(
+pub fn build_eight_period_schedule(
     state: State<'_, AppState>,
     timetable_id: String,
-    source_day: String,
-    source_period: u32,
-    target_day: String,
-    target_period: u32,
+    start_time: String,
+    period_minutes: u32,
+    assembly_minutes: u32,
+    tiffin_minutes: u32,
+    lunch_minutes: u32,
 ) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_cmd::build_eight_period_schedule_lan_core(&state, timetable_id, start_time, period_minutes, assembly_minutes, tiffin_minutes, lunch_minutes)
+}
+
+pub(crate) fn swap_timetable_slots_lan_core(state: &AppState, timetable_id: String, source_day: String, source_period: u32, target_day: String, target_period: u32) -> Result<JsonDocument<TimetablePayload>, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<TimetablePayload> = get_json(pool, Table::Timetables, &timetable_id)?
             .ok_or_else(|| AppError::NotFound("Timetable not found".into()))?;
@@ -267,6 +285,19 @@ pub fn swap_timetable_slots(
         get_json(pool, Table::Timetables, &timetable_id)?
             .ok_or_else(|| AppError::NotFound("Timetable not found".into()))
     })
+}
+
+#[tauri::command]
+pub fn swap_timetable_slots(
+    state: State<'_, AppState>,
+    timetable_id: String,
+    source_day: String,
+    source_period: u32,
+    target_day: String,
+    target_period: u32,
+) -> Result<JsonDocument<TimetablePayload>, AppError> {
+    crate::security::rbac::require_permission(&state, crate::security::rbac::Permission::ManageTimetable,)?;
+    crate::commands::timetable_cmd::swap_timetable_slots_lan_core(&state, timetable_id, source_day, source_period, target_day, target_period)
 }
 
 #[tauri::command]

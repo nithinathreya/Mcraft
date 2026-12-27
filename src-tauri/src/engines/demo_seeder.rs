@@ -201,14 +201,26 @@ pub fn seed_full_demo_dataset(pool: &DbPool, vault_root: &Path) -> Result<DemoSe
     track("rooms", rooms.len());
 
     let profiles = vec![
-        ("demo_prof_principal", "Principal (Vidya Bharati)", "principal", "1234"),
-        ("demo_prof_teacher", "Dr. Kavitha Rao", "class_teacher", "2345"),
-        ("demo_prof_lab", "Lab Assistant", "lab_assistant", "3456"),
+        ("demo_prof_principal", "Principal (Vidya Bharati)", "principal", "1234", None, vec![]),
+        ("demo_prof_teacher", "Dr. Kavitha Rao", "class_teacher", "2345", Some("demo_tch_01"), vec!["demo_cls_10_a"]),
+        ("demo_prof_lab", "Lab Assistant", "lab_assistant", "3456", None, vec![]),
     ];
-    for (id, name, role, pin) in &profiles {
+    for (id, name, role, pin, linked_tid, class_ids) in &profiles {
         let pin_hash = hash_local_pin(pin).map_err(AppError::Security)?;
         upsert_json(pool, Table::UserProfiles, id, 1, &UserProfilePayload {
-            display_name: (*name).into(), role: (*role).into(), pin_hash, is_active: 1,
+            display_name: (*name).into(),
+            role: (*role).into(),
+            pin_hash,
+            is_active: 1,
+            is_primary_admin: false,
+            designation: None,
+            email: None,
+            employee_code: None,
+            linked_teacher_id: linked_tid.map(|s| s.to_string()),
+            assigned_class_ids: class_ids.iter().map(|s| s.to_string()).collect(),
+            assigned_subjects: Vec::new(),
+            must_change_pin: false,
+            last_login_at: None,
         })?;
     }
     track("user_profiles", profiles.len());

@@ -19,6 +19,7 @@ import {
   ChevronUp,
   Trash2,
   Loader2,
+  StickyNote,
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import * as pdfjsLib from "pdfjs-dist";
@@ -44,7 +45,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   "pdfjs-dist/build/pdf.worker.min.mjs",
   import.meta.url
 ).toString();
-import { isTauriRuntime, openExternalUrl, tauriApi } from "@/lib/tauriApi";
+import { openExternalUrl, isTauriRuntime, shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type {
   JsonDocument,
   NcertBookPayload,
@@ -110,6 +111,10 @@ export const NcertHubView: React.FC = () => {
   const [newNote, setNewNote] = useState("");
   const [newNotePage, setNewNotePage] = useState(1);
   const [expandedHighlightIds, setExpandedHighlightIds] = useState<Set<string>>(() => new Set());
+  const [showSidebar, setShowSidebar] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
+  );
+  const [readerActionsOpen, setReaderActionsOpen] = useState(false);
 
   const toggleHighlightExpanded = useCallback((id: string) => {
     setExpandedHighlightIds((prev) => {
@@ -185,9 +190,9 @@ export const NcertHubView: React.FC = () => {
 
   const loadPdfForBook = useCallback(
     async (bookId: string, chapterNum: number, encOverride?: string) => {
-      if (!isTauriRuntime()) {
+      if (!shouldUseRemoteOrTauri()) {
         setPdfData(null);
-        setPdfError("In-app PDF parsing via npm-pdfreader requires the desktop Tauri runtime.");
+        setPdfError("In-app PDF viewing requires the MCraft desktop app or a connected School LAN session.");
         return;
       }
       setLoadingPdf(true);
@@ -264,6 +269,10 @@ export const NcertHubView: React.FC = () => {
 
   const handleAttachLocalPdf = async () => {
     if (!activeBook) return;
+    if (!isTauriRuntime()) {
+      setPdfError("Attaching a local PDF file path requires the MCraft desktop app. Use 'Fetch Ch. PDF' to download from NCERT directly.");
+      return;
+    }
     const picked = await openDialog({
       multiple: false,
       filters: [{ name: "PDF Textbook", extensions: ["pdf"] }],
@@ -513,7 +522,7 @@ export const NcertHubView: React.FC = () => {
     e.preventDefault();
     if (!activeBook || !newNote.trim()) return;
     const chId = activeChapterObj?.chapter_id ?? activeBook.payload.chapters[0]?.chapter_id ?? "ch_1";
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       const updated = await tauriApi.saveNcertAnnotation(
         activeBook.id,
         chId,
@@ -754,32 +763,41 @@ export const NcertHubView: React.FC = () => {
       {/* Full-Screen In-App NCERT Reader with Markup & Highlight */}
       {activeBook && (
         <div className="fixed inset-0 z-50 flex flex-col bg-black/60 backdrop-blur-sm">
-          {/* Reader Top Bar (pl-20 clears macOS traffic-light buttons; Close pinned shrink-0) */}
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-sidebar)] py-2.5 pl-20 pr-4">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-semibold">
-                    {activeBook.payload.book_title} (Class {activeBook.payload.grade_level})
-                  </h3>
-                  <p className="text-[11px] text-[var(--text-secondary)]">
-                    {activeBook.payload.subject_category} • Parser:{" "}
-                    {pdfData?.parser ?? "rust (lopdf)"}
-                  </p>
-                </div>
+          {/* Reader Top Bar (clears macOS traffic lights on >=sm, compact single-row on phones) */}
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-sidebar)] pb-2 pl-3 pr-3 pt-[max(0.5rem,var(--safe-top))] sm:pl-20 sm:pr-4 sm:py-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-wrap sm:gap-3">
+              <div className="min-w-0 flex-1 sm:flex-initial">
+                <h3 className="truncate text-xs font-semibold sm:text-sm">
+                  {activeBook.payload.book_title}{" "}
+                  <span className="hidden sm:inline">(Class {activeBook.payload.grade_level})</span>
+                </h3>
+                <p className="hidden truncate text-[11px] text-[var(--text-secondary)] sm:block">
+                  {activeBook.payload.subject_category} • Parser:{" "}
+                  {pdfData?.parser ?? "rust (lopdf)"}
+                </p>
+              </div>
               <select
                 value={selectedChapter}
                 onChange={async (e) => {
                   const ch = Number(e.target.value);
                   setSelectedChapter(ch);
                   setPdfDoc(null);
+                  setRawPdfBytes(null);
                   setVisualPageCount(0);
                   setPdfData(null);
                   setPdfError(null);
                   setLoadingPdf(true);
                   try {
                     const bytesBuf = await tauriApi.readNcertPdfBytes(activeBook.id, ch);
-                    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(bytesBuf) }).promise;
+                    const bytesArr = new Uint8Array(bytesBuf);
+                    setRawPdfBytes(bytesArr);
+                    const doc = await pdfjsLib.getDocument({
+                      data: new Uint8Array(bytesArr),
+                      cMapUrl: "/pdfjs/cmaps/",
+                      cMapPacked: true,
+                      standardFontDataUrl: "/pdfjs/standard_fonts/",
+                      useSystemFonts: true,
+                    }).promise;
                     setPdfDoc(doc);
                     setVisualPageCount(doc.numPages);
                     setCurrentPage(1);
@@ -791,7 +809,6 @@ export const NcertHubView: React.FC = () => {
                       .then((textRes) => setPdfData(textRes))
                       .catch(() => setPdfData(null));
                   } catch {
-                    // Chapter not cached yet: auto-download if standard NCERT code exists
                     if (!(/\?[a-z0-9]+=0-/i.test(activeBook.payload.ncert_portal_url) || /\.pdf(\?|$)/i.test(activeBook.payload.ncert_portal_url))) {
                       setPdfError(
                         "State / First Language Kannada PDFs are hosted on the external portal. Click 'Open Textbook Portal' to download, then 'Attach Local PDF' to read & markup offline."
@@ -815,7 +832,7 @@ export const NcertHubView: React.FC = () => {
                     setLoadingPdf(false);
                   }
                 }}
-                className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs"
+                className="shrink-0 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-xs sm:px-2.5"
               >
                 {activeBook.payload.chapters.map((ch) => (
                   <option key={ch.chapter_id} value={ch.number}>
@@ -823,94 +840,173 @@ export const NcertHubView: React.FC = () => {
                   </option>
                 ))}
               </select>
-            </div>
 
-            {/* Highlight & Markup Tools */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: "highlight", label: "Highlight", icon: Highlighter },
-                  { id: "pen", label: "Pen", icon: PenTool },
-                  { id: "box", label: "Box", icon: Square },
-                  { id: "underline", label: "Underline", icon: Underline },
-                  { id: "erase", label: "Erase", icon: Eraser },
-                ] as const
-              ).map((t) => {
-                const Icon = t.icon;
-                return (
+              {/* Legacy Fallback Highlight Tools (hidden when PdfAnnotationStudio is active so phones don't show duplicate bars) */}
+              {!rawPdfBytes && (
+                <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
+                  {(
+                    [
+                      { id: "highlight", label: "Highlight", icon: Highlighter },
+                      { id: "pen", label: "Pen", icon: PenTool },
+                      { id: "box", label: "Box", icon: Square },
+                      { id: "underline", label: "Underline", icon: Underline },
+                      { id: "erase", label: "Erase", icon: Eraser },
+                    ] as const
+                  ).map((t) => {
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.id}
+                        onClick={() => setTool(t.id)}
+                        className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
+                          tool === t.id
+                            ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                            : "border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" /> {t.label}
+                      </button>
+                    );
+                  })}
+
+                  <div className="mx-1 flex items-center gap-1">
+                    {HIGHLIGHT_COLORS.map((c) => (
+                      <button
+                        key={c.id}
+                        title={c.label}
+                        onClick={() => setColor(c.id)}
+                        className={`h-5 w-5 rounded-full border-2 ${
+                          color === c.id ? "border-[var(--text-primary)] scale-110" : "border-transparent"
+                        }`}
+                        style={{ backgroundColor: c.hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Desktop inline Fetch / Attach buttons */}
+              <div className="hidden shrink-0 items-center gap-2 lg:flex">
+                {(/\?[a-z0-9]+=0-/i.test(activeBook.payload.ncert_portal_url) || /\.pdf(\?|$)/i.test(activeBook.payload.ncert_portal_url)) ? (
                   <button
-                    key={t.id}
-                    onClick={() => setTool(t.id)}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
-                      tool === t.id
-                        ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
-                        : "border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
-                    }`}
+                    onClick={handleDownloadChapter}
+                    disabled={loadingPdf}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
                   >
-                    <Icon className="h-3.5 w-3.5" /> {t.label}
+                    <Download className="h-3.5 w-3.5" /> Fetch Ch.{selectedChapter} PDF
                   </button>
-                );
-              })}
-
-              <div className="mx-1 flex items-center gap-1">
-                {HIGHLIGHT_COLORS.map((c) => (
+                ) : (
                   <button
-                    key={c.id}
-                    title={c.label}
-                    onClick={() => setColor(c.id)}
-                    className={`h-5 w-5 rounded-full border-2 ${
-                      color === c.id ? "border-[var(--text-primary)] scale-110" : "border-transparent"
-                    }`}
-                    style={{ backgroundColor: c.hex }}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {(/\?[a-z0-9]+=0-/i.test(activeBook.payload.ncert_portal_url) || /\.pdf(\?|$)/i.test(activeBook.payload.ncert_portal_url)) ? (
+                    type="button"
+                    onClick={() => openExternalUrl(activeBook.payload.ncert_portal_url)}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Open Portal
+                  </button>
+                )}
                 <button
-                  onClick={handleDownloadChapter}
+                  onClick={handleAttachLocalPdf}
                   disabled={loadingPdf}
                   className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
                 >
-                  <Download className="h-3.5 w-3.5" /> Fetch Ch.{selectedChapter} PDF
+                  <Upload className="h-3.5 w-3.5" /> Attach Local PDF
                 </button>
-              ) : (
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {/* Compact More menu for Fetch / Portal / Attach on phone/tablet */}
+              <div className="relative lg:hidden">
                 <button
                   type="button"
-                  onClick={() => openExternalUrl(activeBook.payload.ncert_portal_url)}
-                  className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                  onClick={() => setReaderActionsOpen((o) => !o)}
+                  aria-label="More PDF actions"
+                  className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs font-medium hover:bg-[var(--bg-hover)]"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" /> Open Portal
+                  <ChevronDown className="h-3.5 w-3.5" />
                 </button>
-              )}
+                {readerActionsOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setReaderActionsOpen(false)} />
+                    <div className="absolute right-0 top-full z-50 mt-1 w-48 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-1 shadow-xl text-xs">
+                      {(/\?[a-z0-9]+=0-/i.test(activeBook.payload.ncert_portal_url) || /\.pdf(\?|$)/i.test(activeBook.payload.ncert_portal_url)) ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReaderActionsOpen(false);
+                            handleDownloadChapter();
+                          }}
+                          disabled={loadingPdf}
+                          className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]"
+                        >
+                          <Download className="h-3.5 w-3.5" /> Fetch Ch.{selectedChapter} PDF
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReaderActionsOpen(false);
+                            openExternalUrl(activeBook.payload.ncert_portal_url);
+                          }}
+                          className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" /> Open Portal
+                        </button>
+                      )}
+                      {isTauriRuntime() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReaderActionsOpen(false);
+                            handleAttachLocalPdf();
+                          }}
+                          disabled={loadingPdf}
+                          className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]"
+                        >
+                          <Upload className="h-3.5 w-3.5" /> Attach Local PDF
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+
               <button
-                onClick={handleAttachLocalPdf}
-                disabled={loadingPdf}
-                className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                type="button"
+                onClick={() => setShowSidebar((s) => !s)}
+                title={showSidebar ? "Hide Notes & Highlights" : "Show Notes & Highlights"}
+                className={`inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border px-2 text-xs font-medium transition ${
+                  showSidebar
+                    ? "border-[var(--accent-primary)] bg-[var(--bg-active)] text-[var(--accent-primary)]"
+                    : "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                }`}
               >
-                <Upload className="h-3.5 w-3.5" /> Attach Local PDF
+                <StickyNote className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Notes</span>
+                <span className="rounded bg-[var(--bg-canvas)] px-1 text-[10px] font-semibold tabular-nums">
+                  {(activeBook.payload.highlights?.length ?? 0) +
+                    activeBook.payload.annotations.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveBookId(null)}
+                title="Close PDF Reader (Esc)"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)]"
+              >
+                <X className="h-4 w-4" /> <span className="hidden sm:inline">Close</span>
               </button>
             </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveBookId(null)}
-              title="Close PDF Reader (Esc)"
-              className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)]"
-            >
-              <X className="h-4 w-4" /> Close
-            </button>
           </div>
 
           {/* Reader Body */}
-          <div className="flex flex-1 overflow-hidden bg-[var(--bg-canvas)]">
+          <div className="relative flex flex-1 overflow-hidden bg-[var(--bg-canvas)]">
             {/* Main Page Viewport */}
-            <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               {(pdfDoc || (pdfData && pdfData.pages.length > 0)) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs md:flex-wrap md:px-4">
+                  <div className={`${rawPdfBytes ? "hidden md:flex" : "flex"} shrink-0 items-center gap-2`}>
                     <button
                       onClick={() => {
                         const p = Math.max(1, currentPage - 1);
@@ -950,9 +1046,9 @@ export const NcertHubView: React.FC = () => {
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     {pdfData?.detected_encoding && (
-                      <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                      <span className="hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] sm:inline-flex">
                         {pdfData.detected_encoding}
                         {pdfData.quality_score != null
                           ? ` • ${Math.round(pdfData.quality_score * 100)}%`
@@ -1014,7 +1110,7 @@ export const NcertHubView: React.FC = () => {
                 </div>
               )}
 
-              <div className={rawPdfBytes ? "flex-1 min-h-0 p-3" : "flex-1 overflow-auto p-6"}>
+              <div className={rawPdfBytes ? "flex-1 min-h-0 p-1 sm:p-3" : "flex-1 overflow-auto p-2 sm:p-6"}>
                 {loadingPdf ? (
                   <div className="flex h-full items-center justify-center text-sm text-[var(--text-secondary)]">
                     <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent-primary)]" />
@@ -1462,8 +1558,27 @@ export const NcertHubView: React.FC = () => {
               </div>
             </div>
 
-            {/* Right Sidebar: Margin Notes, Highlights & Markups */}
-            <aside className="w-80 shrink-0 overflow-y-auto border-l border-[var(--border-default)] bg-[var(--bg-sidebar)] p-4 space-y-4">
+            {/* Right Sidebar: Docked on desktop (>=lg), slide-over drawer on phone/tablet */}
+            {showSidebar && (
+              <>
+                <div
+                  className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+                  onClick={() => setShowSidebar(false)}
+                />
+                <aside className="fixed inset-y-0 right-0 z-50 w-[min(90vw,340px)] shrink-0 overflow-y-auto border-l border-[var(--border-default)] bg-[var(--bg-sidebar)] p-4 pb-[max(1rem,var(--safe-bottom))] pt-[max(1rem,var(--safe-top))] shadow-2xl space-y-4 lg:static lg:z-auto lg:w-80 lg:pt-4 lg:shadow-none">
+                  <div className="flex items-center justify-between lg:hidden">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                      Notes &amp; Highlights
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowSidebar(false)}
+                      aria-label="Close Notes panel"
+                      className="rounded p-1 hover:bg-[var(--bg-hover)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
               <div>
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                   Add Margin Note
@@ -1686,7 +1801,9 @@ export const NcertHubView: React.FC = () => {
                   ))}
                 </div>
               </div>
-            </aside>
+                </aside>
+              </>
+            )}
           </div>
         </div>
       )}

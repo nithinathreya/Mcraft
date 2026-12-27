@@ -1,5 +1,6 @@
 use crate::error::AppError;
 use crate::security::audit::record_audit_event;
+use crate::security::rbac::{require_permission, Permission};
 use crate::state::AppState;
 use crate::storage::repo::{self, Table};
 use chrono::Utc;
@@ -60,6 +61,34 @@ pub fn delete_record(
     id: String,
 ) -> Result<bool, AppError> {
     let tbl = parse_whitelisted_table(&table)?;
+    match table.as_str() {
+        "courses_classes" => {
+            require_permission(&state, Permission::ManageClasses)?;
+        }
+        "teachers" => {
+            require_permission(&state, Permission::ManageTeachers)?;
+        }
+        "rooms" => {
+            require_permission(&state, Permission::ManageRooms)?;
+        }
+        "timetables" => {
+            require_permission(&state, Permission::ManageTimetable)?;
+        }
+        "attendance_records" | "faculty_attendance" => {
+            require_permission(&state, Permission::DeleteAttendanceRecord)?;
+        }
+        "attendance_holidays" => {
+            require_permission(&state, Permission::ManageCalendarEvents)?;
+        }
+        "user_profiles" => {
+            require_permission(&state, Permission::ManageUsers)?;
+        }
+        "students" => {
+            require_permission(&state, Permission::PurgeStudent)?;
+        }
+        _ => {}
+    }
+    let actor = state.current_actor_id();
     state.with_pool(|pool| {
         let deleted = repo::delete_by_id(pool, tbl, &id)?;
         if deleted {
@@ -71,7 +100,7 @@ pub fn delete_record(
             let _ = record_audit_event(
                 pool,
                 "record_deleted",
-                "teacher",
+                &actor,
                 &id,
                 json!({ "table": table }),
             );
@@ -101,6 +130,12 @@ pub fn set_app_setting(
     key: String,
     payload: Value,
 ) -> Result<(), AppError> {
+    if matches!(
+        key.as_str(),
+        "organization_profile" | "school_profile" | "setup_state" | "ai_settings"
+    ) {
+        require_permission(&state, Permission::ManageOrganization)?;
+    }
     state.with_pool(|pool| {
         let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
         let now = Utc::now().to_rfc3339();
@@ -119,6 +154,7 @@ pub fn set_app_setting(
 pub fn seed_full_demo_dataset(
     state: State<'_, AppState>,
 ) -> Result<crate::engines::demo_seeder::DemoSeedReport, AppError> {
+    require_permission(&state, Permission::ManageDemoData)?;
     let vault = state.vault_root.clone();
     state.with_pool(|pool| crate::engines::demo_seeder::seed_full_demo_dataset(pool, &vault))
 }
@@ -127,6 +163,7 @@ pub fn seed_full_demo_dataset(
 pub fn clear_demo_dataset(
     state: State<'_, AppState>,
 ) -> Result<crate::engines::demo_seeder::DemoClearReport, AppError> {
+    require_permission(&state, Permission::ManageDemoData)?;
     let vault = state.vault_root.clone();
     state.with_pool(|pool| crate::engines::demo_seeder::clear_demo_dataset(pool, &vault))
 }

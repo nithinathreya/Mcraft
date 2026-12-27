@@ -29,7 +29,7 @@ export const SelectionFormatBar: React.FC<SelectionFormatBarProps> = ({
         color: theme.text,
       }}
       className="fixed bottom-12 left-1/2 -translate-x-1/2 z-40 flex items-center gap-0.5 rounded-full border px-2 py-1 shadow-xl backdrop-blur-md text-xs"
-      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={(e) => e.preventDefault()}
     >
       <button type="button" onClick={() => onWrap("**", "**")} className="rounded-full p-1.5 hover:bg-black/10" title="Bold">
         <Bold className="h-3.5 w-3.5" />

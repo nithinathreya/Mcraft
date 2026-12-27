@@ -245,18 +245,18 @@ export const DailyRollCallTab: React.FC<DailyRollCallTabProps> = ({
                   <div
                     key={row.student_id}
                     onClick={() => setFocusedIdx(idx)}
-                    className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs transition ${
+                    className={`flex flex-col gap-2 px-3 py-2.5 text-xs transition sm:flex-row sm:items-center sm:justify-between sm:py-2 ${
                       isFocused ? "bg-[var(--accent-subtle)]" : "hover:bg-[var(--bg-hover)]"
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-8 font-mono text-[11px] text-[var(--text-muted)]">{row.roll_no}</span>
-                      <span className="font-medium truncate">{row.student_name}</span>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="w-8 shrink-0 font-mono text-[11px] text-[var(--text-muted)]">{row.roll_no}</span>
+                      <span className="truncate font-medium">{row.student_name}</span>
                       {row.confidence < 0.99 && !row.manually_overridden && (
                         <ConfidenceBadge score={row.confidence} />
                       )}
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex w-full items-center gap-1.5 sm:w-auto sm:gap-1">
                       {(["present", "absent", "late", "excused"] as const).map((st) => {
                         const active = row.status === st;
                         const activeCls =
@@ -276,7 +276,7 @@ export const DailyRollCallTab: React.FC<DailyRollCallTabProps> = ({
                               setFocusedIdx(idx);
                               setStatus(idx, st);
                             }}
-                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold uppercase transition ${
+                            className={`min-h-[44px] flex-1 rounded-md border px-2 py-1 text-xs font-semibold uppercase transition sm:min-h-0 sm:flex-none sm:text-[11px] ${
                               active ? activeCls : "border-[var(--border-default)] hover:bg-[var(--bg-hover)]"
                             }`}
                           >
@@ -296,23 +296,37 @@ export const DailyRollCallTab: React.FC<DailyRollCallTabProps> = ({
               value={newRoll}
               onChange={(e) => setNewRoll(e.target.value)}
               placeholder="Roll No"
-              className="w-24 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs"
+              className="w-24 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs sm:py-1.5"
             />
             <input
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Quick add student full name..."
-              className="flex-1 min-w-[180px] rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs"
+              className="w-full flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs sm:w-auto sm:min-w-[180px] sm:py-1.5"
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)]"
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1 rounded-md bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] sm:min-h-0 sm:w-auto"
             >
               <Plus className="w-3.5 h-3.5" /> Add Student
             </button>
           </form>
         </SurfaceCard>
       </div>
+
+      {/* Sticky mobile thumb-zone Save Attendance bar */}
+      {entries.length > 0 && (
+        <div className="fixed inset-x-0 bottom-[calc(56px+var(--safe-bottom))] z-20 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-3 py-2 backdrop-blur-sm md:hidden">
+          <button
+            type="button"
+            onClick={() => onSave()}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--text-on-accent)] shadow-sm active:opacity-90"
+          >
+            <CheckCheck className="h-4 w-4" />
+            Save Attendance ({presentCount}P · {absentCount}A)
+          </button>
+        </div>
+      )}
     </div>
   );
 };

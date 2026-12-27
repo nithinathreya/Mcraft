@@ -4,6 +4,8 @@ import { Search, Zap, Globe, Compass, Lock } from "lucide-react";
 import { useAppStore, ModuleId } from "@/store/appStore";
 import { SUPPORTED_LANGUAGES } from "@/i18n/languages";
 import { MOTION_SPRING } from "@/lib/motion";
+import { canAccessModule, hasPermission, isTeacherView } from "@/lib/rbac";
+import { tauriApi } from "@/lib/tauriApi";
 
 interface PaletteItem {
   id: string;
@@ -20,6 +22,8 @@ export const CommandPalette: React.FC = () => {
     setActiveModule,
     setLanguage,
     setVaultUnlocked,
+    activeSession,
+    setActiveSession,
   } = useAppStore();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
@@ -30,6 +34,7 @@ export const CommandPalette: React.FC = () => {
       ["courses", "Classes & LMS", ""],
       ["attendance", "Attendance Engine", "G then A"],
       ["timetable", "Timetable Studio", "G then T"],
+      ["calendar", "Academic Calendar", ""],
       ["study-plan", "Study Plan Editor", "G then S"],
       ["prepare-notes", "Prepare Notes Studio", "G then W"],
       ["mindmap", "Mind Map Studio", "G then M"],
@@ -39,8 +44,14 @@ export const CommandPalette: React.FC = () => {
       ["news-feed", "Indian Board News Feed", "G then B"],
       ["tests", "Test & Question Maker", ""],
       ["ocr-grading", "OCR Test Grading", "G then O"],
-      ["settings", "Settings & Security", ""],
-    ];
+      ["reports", "Reports & Logs", ""],
+      ["eoms", "ISO 21001 Audit & EOMS", ""],
+      ["settings", isTeacherView(activeSession) ? "My Preferences" : "Settings & Security", ""],
+    ].filter(([mod]) => !activeSession || canAccessModule(activeSession, mod as ModuleId)) as [
+      ModuleId,
+      string,
+      string,
+    ][];
 
     const quick: PaletteItem[] = [
       {
@@ -57,19 +68,37 @@ export const CommandPalette: React.FC = () => {
         hint: "TipTap + Harper",
         onSelect: () => setActiveModule("study-plan"),
       },
+      ...(hasPermission(activeSession, "manage_timetable")
+        ? [
+            {
+              id: "qa-tt",
+              group: "Quick Actions" as const,
+              label: "Generate Timetable (Rust Solver)",
+              hint: "0 Clashes",
+              onSelect: () => setActiveModule("timetable"),
+            },
+          ]
+        : []),
       {
-        id: "qa-tt",
+        id: "qa-switch",
         group: "Quick Actions",
-        label: "Generate Timetable (Rust Solver)",
-        hint: "0 Clashes",
-        onSelect: () => setActiveModule("timetable"),
+        label: "Switch User Profile",
+        hint: "Sign Out",
+        onSelect: async () => {
+          await tauriApi.signOutProfile().catch(() => {});
+          setActiveSession(null);
+        },
       },
       {
         id: "qa-lock",
         group: "Quick Actions",
         label: "Lock Encrypted Vault",
         hint: "⌘⇧L",
-        onSelect: () => setVaultUnlocked(false),
+        onSelect: async () => {
+          await tauriApi.lockVault().catch(() => {});
+          setActiveSession(null);
+          setVaultUnlocked(false);
+        },
       },
     ];
 
@@ -90,7 +119,7 @@ export const CommandPalette: React.FC = () => {
     }));
 
     return [...quick, ...nav, ...langs];
-  }, [setActiveModule, setLanguage, setVaultUnlocked]);
+  }, [activeSession, setActiveModule, setActiveSession, setLanguage, setVaultUnlocked]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -143,7 +172,7 @@ export const CommandPalette: React.FC = () => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[12vh] backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-3 pt-4 backdrop-blur-sm sm:pt-[12vh]"
           onClick={() => setCommandPaletteOpen(false)}
         >
           <motion.div
@@ -167,7 +196,7 @@ export const CommandPalette: React.FC = () => {
                 ESC
               </kbd>
             </div>
-            <div className="max-h-80 overflow-y-auto p-2">
+            <div className="max-h-[60dvh] overflow-y-auto p-2 sm:max-h-80">
               {filtered.length === 0 ? (
                 <div className="py-8 text-center text-sm text-[var(--text-muted)]">
                   No matching commands or items.
@@ -181,7 +210,7 @@ export const CommandPalette: React.FC = () => {
                       setCommandPaletteOpen(false);
                       setQuery("");
                     }}
-                    className={`flex w-full items-center justify-between rounded-[var(--radius-md)] px-3 py-2 text-start text-sm transition-colors ${
+                    className={`flex min-h-[44px] w-full items-center justify-between rounded-[var(--radius-md)] px-3 py-2.5 text-start text-sm transition-colors sm:min-h-0 sm:py-2 ${
                       idx === activeIdx
                         ? "bg-[var(--bg-active)] text-[var(--accent-primary)]"
                         : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -204,7 +233,7 @@ export const CommandPalette: React.FC = () => {
               <span className="flex items-center gap-1">
                 <Lock className="h-3 w-3" /> Offline FTS5 + SQLCipher Encrypted
               </span>
-              <span>↑↓ Navigate • ↵ Select</span>
+              <span className="hidden sm:inline">↑↓ Navigate • ↵ Select</span>
             </div>
           </motion.div>
         </motion.div>

@@ -1,4 +1,4 @@
-import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type { IndicCandidate } from "@/lib/types";
 
 export interface NoteThemeOption {
@@ -98,7 +98,7 @@ export async function fallbackTransliterate(
   };
   const target = schemeMap[langCode];
   if (!target) return [];
-  if (!isTauriRuntime()) return [];
+  if (!shouldUseRemoteOrTauri()) return [];
   try {
     const out = await tauriApi.convertIndicScriptBhasini(input, langCode, undefined, false);
     return out ? [{ word: out, weight: 10, source: "greedy" }] : [];

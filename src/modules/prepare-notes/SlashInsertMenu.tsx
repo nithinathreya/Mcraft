@@ -62,7 +62,7 @@ export const SlashInsertMenu: React.FC<SlashInsertMenuProps> = ({
             <button
               key={cmd.id}
               type="button"
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 e.preventDefault();
                 onSelect(cmd.id);
               }}

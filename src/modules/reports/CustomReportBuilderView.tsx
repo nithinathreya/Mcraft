@@ -122,7 +122,7 @@ export const CustomReportBuilderView: React.FC<CustomReportBuilderViewProps> = (
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Record intervention note…"
-            className="h-8 min-w-[180px] flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs placeholder:text-[var(--text-muted)] focus:border-[var(--border-focus)] focus:outline-none"
+            className="h-8 w-full flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs placeholder:text-[var(--text-muted)] focus:border-[var(--border-focus)] focus:outline-none sm:w-auto sm:min-w-[180px]"
           />
           <button
             type="submit"

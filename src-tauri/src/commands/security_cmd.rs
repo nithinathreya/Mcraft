@@ -3,6 +3,7 @@ use crate::security::audit::{list_audit_events, record_audit_event, AuditEntry};
 use crate::security::crypto::{
     derive_sqlcipher_key_hex, generate_salt_hex, load_vault_dek, sha256_hex, store_vault_dek,
 };
+use crate::security::rbac::{require_permission, Permission};
 use crate::state::AppState;
 use crate::storage::db::{checkpoint_and_close, hot_backup, init_pool, DbPool};
 use serde::{Deserialize, Serialize};
@@ -326,15 +327,19 @@ pub async fn auto_unlock_vault(state: State<'_, AppState>) -> Result<VaultStatus
 
 #[tauri::command]
 pub fn lock_vault(state: State<'_, AppState>) -> Result<VaultStatus, AppError> {
+    let actor = state.current_actor_id();
     let mut guard = state
         .pool
         .lock()
         .map_err(|_| AppError::Database("Lock poisoned".into()))?;
     if let Some(pool) = guard.as_ref() {
-        let _ = record_audit_event(pool, "vault_locked", "teacher", "vault", json!({}));
+        let _ = record_audit_event(pool, "vault_locked", &actor, "vault", json!({}));
         let _ = checkpoint_and_close(pool);
     }
     *guard = None;
+    drop(guard);
+    state.set_session(None);
+    crate::engines::school_lan_host::stop_school_lan_host(&state);
     Ok(VaultStatus {
         initialized: meta_path(&state.vault_root).exists(),
         unlocked: false,
@@ -347,13 +352,15 @@ pub fn export_encrypted_backup(
     state: State<'_, AppState>,
     dest_path: String,
 ) -> Result<String, AppError> {
+    let session = require_permission(&state, Permission::ManageVault)?;
+    let actor = format!("{}:{}", session.role, session.profile_id);
     state.with_pool(|pool| {
         let p = PathBuf::from(&dest_path);
         hot_backup(pool, &p)?;
         record_audit_event(
             pool,
             "encrypted_backup_exported",
-            "teacher",
+            &actor,
             &dest_path,
             json!({}),
         )?;
@@ -363,6 +370,15 @@ pub fn export_encrypted_backup(
 
 #[tauri::command]
 pub fn reset_vault(state: State<'_, AppState>) -> Result<VaultStatus, AppError> {
+    // Allow resetting from the locked-vault screen; when unlocked, require ManageVault.
+    let is_unlocked = state
+        .pool
+        .lock()
+        .map_err(|_| AppError::Database("Lock poisoned".into()))?
+        .is_some();
+    if is_unlocked && state.current_session().is_some() {
+        require_permission(&state, Permission::ManageVault)?;
+    }
     {
         let mut guard = state
             .pool
@@ -373,6 +389,8 @@ pub fn reset_vault(state: State<'_, AppState>) -> Result<VaultStatus, AppError> 
         }
         *guard = None;
     }
+    state.set_session(None);
+    crate::engines::school_lan_host::stop_school_lan_host(&state);
 
     for name in [
         "vault_meta.json",
@@ -398,6 +416,7 @@ pub fn get_audit_logs(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<AuditEntry>, AppError> {
+    require_permission(&state, Permission::ViewAuditLogs)?;
     state.with_pool(|pool| list_audit_events(pool, limit.unwrap_or(50)))
 }
 

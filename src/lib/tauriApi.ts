@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { cachedCall, clearAllQueryCache, invalidateCache } from "./queryCache";
+import { useAppStore } from "@/store/appStore";
 import type {
   AiSettings,
+  AppTransportMode,
   AssignmentPayload,
   AtRiskStudentReport,
   AttendanceCondonationPayload,
@@ -16,12 +18,16 @@ import type {
   CourseClassPayload,
   CourseModulePayload,
   DashboardBootstrap,
+  DiscoveredLanHost,
   ExamBlueprintValidationReport,
   GlossaryEntryPayload,
   GradebookEntryPayload,
   GrammarDiagnostic,
   HolisticProgressCardPayload,
   JsonDocument,
+  LanClientStatus,
+  LanHostHealth,
+  LanStaffProfilePublic,
   LowAttendanceAlert,
   AttendancePolicy,
   AttendanceHolidayPayload,
@@ -29,6 +35,8 @@ import type {
   FacultyAttendancePayload,
   FacultyAttendanceSummaryRow,
   ClassAttendanceSummary,
+  SchoolLanHostStatus,
+  CloudflareTunnelStatus,
   StudentAttendanceReport,
   AdminAttendanceOverview,
   BulkRosterImportResult,
@@ -64,6 +72,78 @@ import type {
 
 export const isTauriRuntime = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export function getTransportMode(): AppTransportMode {
+  const store = useAppStore.getState();
+  if (!isTauriRuntime()) {
+    return store.transportMode === "lan_browser_client" ? "lan_browser_client" : "local_tauri";
+  }
+  if (store.lanClient?.connected) {
+    return "lan_desktop_client";
+  }
+  return "local_tauri";
+}
+
+export function shouldUseRemoteOrTauri(): boolean {
+  if (isTauriRuntime()) return true;
+  return useAppStore.getState().transportMode === "lan_browser_client";
+}
+
+function handleLanSessionExpired() {
+  clearAllQueryCache();
+  useAppStore
+    .getState()
+    .disconnectLanClient("Your School LAN session ended. Please sign in again.");
+}
+
+export async function callIpc<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const isLocalLanCommand = cmd.startsWith("lan_client_") || cmd.startsWith("lan_discover_");
+  if (isLocalLanCommand) {
+    return invoke<T>(cmd, args);
+  }
+
+  const mode = getTransportMode();
+
+  if (mode === "lan_desktop_client") {
+    try {
+      return await invoke<T>("lan_client_invoke", { cmd, args: args ?? {} });
+    } catch (err) {
+      const msg =
+        typeof err === "object" && err !== null && "message" in err
+          ? String((err as { message: unknown }).message)
+          : String(err);
+      if (msg.includes("LAN_SESSION_EXPIRED")) {
+        handleLanSessionExpired();
+      }
+      throw err;
+    }
+  }
+
+  if (mode === "lan_browser_client") {
+    const res = await fetch("/api/lan/rpc", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cmd, args: args ?? {} }),
+    });
+    if (res.status === 401) {
+      handleLanSessionExpired();
+      throw new Error("Your School LAN session ended. Please sign in again.");
+    }
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      data?: T;
+      error?: string;
+      code?: string;
+    };
+    if (!res.ok || !payload.ok) {
+      throw new Error(payload.error || `School LAN request failed (HTTP ${res.status})`);
+    }
+    return payload.data as T;
+  }
+
+  return invoke<T>(cmd, args);
+}
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (!url) return;
@@ -135,19 +215,15 @@ function devSetSetting<T>(key: string, val: T) {
   localStorage.setItem(`mcraft_dev_setting:${key}`, JSON.stringify(val));
 }
 
-async function callIpc<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  return invoke<T>(cmd, args);
-}
-
 export const tauriApi = {
   // Generic CRUD & Settings
   deleteRecord: async (table: string, id: string): Promise<boolean> => {
-    const res = isTauriRuntime() ? await callIpc<boolean>("delete_record", { table, id }) : devDelete(table, id);
+    const res = shouldUseRemoteOrTauri() ? await callIpc<boolean>("delete_record", { table, id }) : devDelete(table, id);
     invalidateCache("");
     return res;
   },
   getAppSetting: async <T = unknown>(key: string): Promise<T | null> =>
-    isTauriRuntime() ? callIpc("get_app_setting", { key }) : devGetSetting<T>(key),
+    shouldUseRemoteOrTauri() ? callIpc("get_app_setting", { key }) : devGetSetting<T>(key),
   setAppSetting: async <T = unknown>(key: string, payload: T): Promise<void> =>
     isTauriRuntime() ? callIpc("set_app_setting", { key, payload }) : devSetSetting(key, payload),
   seedFullDemoDataset: async (): Promise<{
@@ -194,10 +270,10 @@ export const tauriApi = {
   // LMS Core
   listClasses: async (): Promise<JsonDocument<CourseClassPayload>[]> =>
     cachedCall("classes", 30_000, () =>
-      isTauriRuntime() ? callIpc("list_classes") : Promise.resolve(devReadTable("courses_classes"))
+      shouldUseRemoteOrTauri() ? callIpc("list_classes") : Promise.resolve(devReadTable("courses_classes"))
     ),
   upsertClass: async (payload: CourseClassPayload, id?: string) => {
-    const res = isTauriRuntime()
+    const res = shouldUseRemoteOrTauri()
       ? await callIpc<JsonDocument<CourseClassPayload>>("upsert_class", { id: id ?? null, payload })
       : devUpsert("courses_classes", payload, id);
     invalidateCache("classes");
@@ -206,10 +282,10 @@ export const tauriApi = {
   },
   listTeachers: async (): Promise<JsonDocument<TeacherPayload>[]> =>
     cachedCall("teachers", 30_000, () =>
-      isTauriRuntime() ? callIpc("list_teachers") : Promise.resolve(devReadTable("teachers"))
+      shouldUseRemoteOrTauri() ? callIpc("list_teachers") : Promise.resolve(devReadTable("teachers"))
     ),
   upsertTeacher: async (payload: TeacherPayload, id?: string) => {
-    const res = isTauriRuntime()
+    const res = shouldUseRemoteOrTauri()
       ? await callIpc<JsonDocument<TeacherPayload>>("upsert_teacher", { id: id ?? null, payload })
       : devUpsert("teachers", payload, id);
     invalidateCache("teachers");
@@ -217,10 +293,10 @@ export const tauriApi = {
   },
   listRooms: async (): Promise<JsonDocument<RoomPayload>[]> =>
     cachedCall("rooms", 30_000, () =>
-      isTauriRuntime() ? callIpc("list_rooms") : Promise.resolve(devReadTable("rooms"))
+      shouldUseRemoteOrTauri() ? callIpc("list_rooms") : Promise.resolve(devReadTable("rooms"))
     ),
   upsertRoom: async (payload: RoomPayload, id?: string) => {
-    const res = isTauriRuntime()
+    const res = shouldUseRemoteOrTauri()
       ? await callIpc<JsonDocument<RoomPayload>>("upsert_room", { id: id ?? null, payload })
       : devUpsert("rooms", payload, id);
     invalidateCache("rooms");
@@ -228,12 +304,12 @@ export const tauriApi = {
   },
   listStudents: async (classId?: string): Promise<JsonDocument<StudentPayload>[]> =>
     cachedCall(`students:${classId ?? "all"}`, 30_000, async () => {
-      if (isTauriRuntime()) return callIpc("list_students", { classId: classId ?? null });
+      if (shouldUseRemoteOrTauri()) return callIpc("list_students", { classId: classId ?? null });
       const all = devReadTable<StudentPayload>("students");
       return classId ? all.filter((s) => s.payload.class_id === classId) : all;
     }),
   upsertStudent: async (payload: StudentPayload, id?: string) => {
-    const res = isTauriRuntime()
+    const res = shouldUseRemoteOrTauri()
       ? await callIpc<JsonDocument<StudentPayload>>("upsert_student", { id: id ?? null, payload })
       : devUpsert("students", payload, id);
     invalidateCache("students");
@@ -241,11 +317,11 @@ export const tauriApi = {
     return res;
   },
   upsertAssignment: async (payload: AssignmentPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<AssignmentPayload>>("upsert_assignment", { id: id ?? null, payload })
       : devUpsert("assignments", payload, id),
   getGradebook: async (classId: string): Promise<JsonDocument<GradebookEntryPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_gradebook", { classId })
       : devReadTable<GradebookEntryPayload>("gradebook_entries").filter(
           (g) => g.payload.class_id === classId
@@ -253,19 +329,19 @@ export const tauriApi = {
   purgeStudentData: async (studentId: string): Promise<void> => {
     invalidateCache("students");
     invalidateCache("dashboard_bootstrap");
-    if (isTauriRuntime()) return callIpc("purge_student_data", { studentId });
+    if (shouldUseRemoteOrTauri()) return callIpc("purge_student_data", { studentId });
     devDelete("students", studentId);
   },
   globalSearch: async (query: string): Promise<SearchHit[]> =>
-    isTauriRuntime() ? callIpc("global_search", { query }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("global_search", { query }) : [],
 
   // Timetable
   listTimetables: async (): Promise<JsonDocument<TimetablePayload>[]> =>
     cachedCall("timetables", 30_000, () =>
-      isTauriRuntime() ? callIpc("list_timetables") : Promise.resolve(devReadTable("timetables"))
+      shouldUseRemoteOrTauri() ? callIpc("list_timetables") : Promise.resolve(devReadTable("timetables"))
     ),
   saveTimetable: async (payload: TimetablePayload, id?: string) => {
-    const res = isTauriRuntime()
+    const res = shouldUseRemoteOrTauri()
       ? await callIpc<JsonDocument<TimetablePayload>>("save_timetable", { id: id ?? null, payload })
       : devUpsert("timetables", payload, id);
     invalidateCache("timetables");
@@ -280,7 +356,7 @@ export const tauriApi = {
     periods: PeriodSlotDef[];
     requirements: unknown[];
   }) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<TimetablePayload>>("generate_timetable", args)
       : devUpsert<TimetablePayload>("timetables", {
           name: args.name,
@@ -293,9 +369,9 @@ export const tauriApi = {
           constraints_summary: { hard_violations: 0, soft_score: 100 },
         }),
   getTeacherTimetable: async (timetableId: string, teacherId: string): Promise<TimetableEntry[]> =>
-    isTauriRuntime() ? callIpc("get_teacher_timetable", { timetableId, teacherId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("get_teacher_timetable", { timetableId, teacherId }) : [],
   getClassTimetable: async (timetableId: string, classId: string): Promise<TimetableEntry[]> =>
-    isTauriRuntime() ? callIpc("get_class_timetable", { timetableId, classId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("get_class_timetable", { timetableId, classId }) : [],
   suggestProxyTeacher: async (args: {
     timetableId: string;
     day: string;
@@ -303,7 +379,7 @@ export const tauriApi = {
     absentTeacherId: string;
     subjectCode: string;
   }): Promise<ProxyCandidate[]> =>
-    isTauriRuntime() ? callIpc("suggest_proxy_teacher", args) : [],
+    shouldUseRemoteOrTauri() ? callIpc("suggest_proxy_teacher", args) : [],
   exportTimetableIcs: async (
     timetableId: string,
     termStartYyyymmdd: string,
@@ -311,7 +387,7 @@ export const tauriApi = {
     classId?: string,
     status?: string
   ): Promise<string> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("export_timetable_ics", {
           timetableId,
           teacherId: teacherId ?? null,
@@ -332,7 +408,7 @@ export const tauriApi = {
     timetableId: string,
     status: "draft" | "published"
   ): Promise<import("./types").TimetableConflict[]> =>
-    isTauriRuntime() ? callIpc("detect_timetable_conflicts_cmd", { timetableId, status }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("detect_timetable_conflicts_cmd", { timetableId, status }) : [],
   publishTimetable: async (
     timetableId: string,
     classId?: string | null
@@ -354,7 +430,7 @@ export const tauriApi = {
   ): Promise<JsonDocument<TimetablePayload>> =>
     callIpc("clear_proxy_slot", { timetableId, entryId }),
   listTimetableRooms: async (): Promise<JsonDocument<RoomPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_timetable_rooms") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_timetable_rooms") : [],
   saveTimetableRoom: async (
     payload: RoomPayload,
     id?: string | null
@@ -404,20 +480,20 @@ export const tauriApi = {
 
   // Study Plan & Grammar
   listStudyPlans: async (): Promise<JsonDocument<StudyPlanPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_study_plans") : devReadTable("study_plans"),
+    shouldUseRemoteOrTauri() ? callIpc("list_study_plans") : devReadTable("study_plans"),
   upsertStudyPlan: async (payload: StudyPlanPayload, id?: string) => {
-    const res = isTauriRuntime()
+    const res = shouldUseRemoteOrTauri()
       ? await callIpc<JsonDocument<StudyPlanPayload>>("upsert_study_plan", { id: id ?? null, payload })
       : devUpsert("study_plans", payload, id);
     invalidateCache("dashboard_bootstrap");
     return res;
   },
   exportStudyPlanPdf: async (studyPlanId: string, destPath: string): Promise<string> =>
-    isTauriRuntime() ? callIpc("export_study_plan_pdf", { studyPlanId, destPath }) : destPath,
+    shouldUseRemoteOrTauri() ? callIpc("export_study_plan_pdf", { studyPlanId, destPath }) : destPath,
   checkGrammar: async (text: string, languageCode: string): Promise<GrammarDiagnostic[]> =>
-    isTauriRuntime() ? callIpc("check_grammar", { text, languageCode }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("check_grammar", { text, languageCode }) : [],
   analyzeWriting: async (text: string, languageCode: string): Promise<WritingAnalysisReport> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("analyze_writing", { text, languageCode })
       : {
           diagnostics: [],
@@ -430,13 +506,13 @@ export const tauriApi = {
           sentence_count: text.trim() ? text.split(/[.!?]+/).filter(Boolean).length : 0,
         },
   listGrammarProviders: async () =>
-    isTauriRuntime() ? callIpc<unknown[]>("list_grammar_providers") : [],
+    shouldUseRemoteOrTauri() ? callIpc<unknown[]>("list_grammar_providers") : [],
 
   // Mind Map
   listMindMaps: async (): Promise<JsonDocument<MindMapPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_mind_maps") : devReadTable("mind_maps"),
+    shouldUseRemoteOrTauri() ? callIpc("list_mind_maps") : devReadTable("mind_maps"),
   upsertMindMap: async (payload: MindMapPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<MindMapPayload>>("upsert_mind_map", { id: id ?? null, payload })
       : devUpsert("mind_maps", payload, id),
   hydrateMindmapScene: async (mapId: string): Promise<{
@@ -446,7 +522,7 @@ export const tauriApi = {
       { id: string; mimeType: string; dataURL: string; created: number }
     >;
   }> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc("hydrate_mindmap_scene", { mapId });
     }
     const list = await devReadTable<MindMapPayload>("mind_maps");
@@ -475,7 +551,7 @@ export const tauriApi = {
     newFiles: Record<string, { mimeType: string; dataURL: string }>,
     id?: string
   ): Promise<JsonDocument<MindMapPayload>> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<JsonDocument<MindMapPayload>>("save_mindmap_bundle", {
         id: id ?? null,
         payload,
@@ -495,13 +571,13 @@ export const tauriApi = {
     return devUpsert("mind_maps", { ...payload, files_manifest: nextManifest }, id);
   },
   buildStudyPlanMermaid: async (studyPlanId: string): Promise<string> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<string>("build_study_plan_mermaid", { studyPlanId });
     }
     return `flowchart TD\n    root["Study Plan (${studyPlanId})"]`;
   },
   getOrSeedMindmapLibrary: async (): Promise<unknown[]> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<unknown[]>("get_or_seed_mindmap_library");
     }
     return [];
@@ -512,7 +588,7 @@ export const tauriApi = {
     mimeType: string,
     rawBytes: number[]
   ): Promise<string> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<string>("save_mindmap_asset", {
         mapId,
         fileId,
@@ -528,7 +604,7 @@ export const tauriApi = {
     return relPath;
   },
   loadMindmapAsset: async (relPath: string): Promise<number[]> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<number[]>("load_mindmap_asset", { relPath });
     }
     const raw = localStorage.getItem(`mcraft_asset_${relPath}`);
@@ -540,7 +616,7 @@ export const tauriApi = {
     return out;
   },
   generateMindMapFromStudyPlan: async (studyPlanId: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<MindMapPayload>>("generate_mind_map_from_study_plan", { studyPlanId })
       : devUpsert<MindMapPayload>("mind_maps", {
           title: "Generated Mind Map",
@@ -559,7 +635,7 @@ export const tauriApi = {
 
   // NCERT & Board News
   listNcertBooks: async (): Promise<JsonDocument<NcertBookPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_ncert_books") : devReadTable("ncert_books"),
+    shouldUseRemoteOrTauri() ? callIpc("list_ncert_books") : devReadTable("ncert_books"),
   attachLocalNcertPdf: async (bookId: string, sourcePdfPath: string) =>
     callIpc<JsonDocument<NcertBookPayload>>("attach_local_ncert_pdf", { bookId, sourcePdfPath }),
   downloadNcertChapterPdf: async (bookId: string, chapterNumber: number) =>
@@ -590,7 +666,7 @@ export const tauriApi = {
     sourceScript?: string,
     nativeDigits = false
   ): Promise<string> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<string>("convert_indic_script_bhasini", {
           text,
           sourceScript: sourceScript ?? null,
@@ -599,9 +675,9 @@ export const tauriApi = {
         })
       : text,
   decodeLegacyIndicText: async (text: string, encoding: string): Promise<string> =>
-    isTauriRuntime() ? callIpc<string>("decode_legacy_indic_text", { text, encoding }) : text,
+    shouldUseRemoteOrTauri() ? callIpc<string>("decode_legacy_indic_text", { text, encoding }) : text,
   checkIndicOcrRuntime: async () =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<{
           indic_photo_ocr_available: boolean;
           device: string;
@@ -682,18 +758,18 @@ export const tauriApi = {
       markupId,
     }),
   listBoardSources: async (): Promise<BoardFeedSource[]> =>
-    isTauriRuntime() ? callIpc("list_board_sources") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_board_sources") : [],
   refreshBoardNews: async (boardCodeFilter?: string, stateCodeFilter?: string): Promise<number> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("refresh_board_news", {
           boardCodeFilter: boardCodeFilter ?? null,
           stateCodeFilter: stateCodeFilter ?? null,
         })
       : 0,
   listBoardNews: async (): Promise<JsonDocument<BoardNewsPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_board_news") : devReadTable("board_news"),
+    shouldUseRemoteOrTauri() ? callIpc("list_board_news") : devReadTable("board_news"),
   toggleBookmarkNews: async (newsId: string, isBookmarked: number): Promise<void> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       await callIpc("toggle_bookmark_news", { newsId, isBookmarked });
       invalidateCache("dashboard_bootstrap");
       return;
@@ -709,19 +785,19 @@ export const tauriApi = {
 
   // Tests & OCR Grading
   listQuestions: async (): Promise<JsonDocument<QuestionPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_questions") : devReadTable("questions"),
+    shouldUseRemoteOrTauri() ? callIpc("list_questions") : devReadTable("questions"),
   upsertQuestion: async (payload: QuestionPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<QuestionPayload>>("upsert_question", { id: id ?? null, payload })
       : devUpsert("questions", payload, id),
   listTestExams: async (): Promise<JsonDocument<TestExamPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_test_exams") : devReadTable("tests_exams"),
+    shouldUseRemoteOrTauri() ? callIpc("list_test_exams") : devReadTable("tests_exams"),
   upsertTestExam: async (payload: TestExamPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<TestExamPayload>>("upsert_test_exam", { id: id ?? null, payload })
       : devUpsert("tests_exams", payload, id),
   exportTestPdf: async (testId: string, destPath: string): Promise<string> =>
-    isTauriRuntime() ? callIpc("export_test_pdf", { testId, destPath }) : destPath,
+    shouldUseRemoteOrTauri() ? callIpc("export_test_pdf", { testId, destPath }) : destPath,
   uploadSubmissionPdf: async (testId: string, studentId: string, sourceFilePath: string) =>
     callIpc<JsonDocument<TestSubmissionPayload>>("upload_submission_pdf", {
       testId,
@@ -742,7 +818,7 @@ export const tauriApi = {
     teacherId: string
   ) => {
     invalidateCache("dashboard_bootstrap");
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<JsonDocument<TestSubmissionPayload>>("approve_submission_grade", {
         submissionId,
         answers,
@@ -764,7 +840,7 @@ export const tauriApi = {
     submissionId: string,
     pageMarkups: NcertMarkup[]
   ): Promise<JsonDocument<TestSubmissionPayload>> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<JsonDocument<TestSubmissionPayload>>("save_submission_markups", {
         submissionId,
         pageMarkups,
@@ -780,14 +856,14 @@ export const tauriApi = {
     throw new Error("Submission not found");
   },
   listSubmissions: async (): Promise<JsonDocument<TestSubmissionPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_submissions") : devReadTable("test_submissions"),
+    shouldUseRemoteOrTauri() ? callIpc("list_submissions") : devReadTable("test_submissions"),
   getOcrWorkbenchBundle: async (): Promise<{
     submissions: JsonDocument<TestSubmissionPayload>[];
     exams: JsonDocument<TestExamPayload>[];
     questions: JsonDocument<QuestionPayload>[];
     students: JsonDocument<StudentPayload>[];
   }> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc("get_ocr_workbench_bundle");
     }
     return {
@@ -810,17 +886,29 @@ export const tauriApi = {
     competency_pct: number;
     compliant_cbse_50pct: boolean;
   }> => {
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc("get_question_bank_summary");
     }
     const qs = devReadTable<QuestionPayload>("questions");
-    const total_marks = qs.reduce((a, b) => a + b.payload.marks, 0);
+    const total_marks = qs.reduce((a, b) => a + (Number(b.payload.marks) || 0), 0);
+    const competencyTypes = new Set([
+      "mcq_single",
+      "mcq_multi",
+      "assertion_reason",
+      "case_study",
+      "match_following",
+    ]);
+    const competency_marks = qs.reduce(
+      (a, b) => a + (competencyTypes.has(b.payload.question_type) ? Number(b.payload.marks) || 0 : 0),
+      0
+    );
+    const competency_pct = total_marks > 0 ? Math.round((competency_marks / total_marks) * 100) : 0;
     return {
       total_questions: qs.length,
       total_marks,
-      competency_marks: 0,
-      competency_pct: 0,
-      compliant_cbse_50pct: false,
+      competency_marks,
+      competency_pct,
+      compliant_cbse_50pct: competency_pct >= 50,
     };
   },
   translateTestQuestion: async (
@@ -835,7 +923,7 @@ export const tauriApi = {
   ): Promise<JsonDocument<QuestionPayload>[]> =>
     callIpc("translate_entire_test_paper", { testId, targetLang }),
   computeTestItemAnalytics: async (testId: string): Promise<QuestionItemAnalytics[]> =>
-    isTauriRuntime() ? callIpc("compute_test_item_analytics", { testId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("compute_test_item_analytics", { testId }) : [],
   parseBulkQuestionsText: async (
     rawText: string,
     defaults?: BulkImportDefaults
@@ -892,7 +980,7 @@ export const tauriApi = {
     imageBytes: number[],
     languages: string[]
   ): Promise<AttendanceEntry[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("scan_attendance_photo", { classId, imageBytes, languages })
       : [],
   commitAttendanceRecord: async (args: {
@@ -905,7 +993,7 @@ export const tauriApi = {
     photoBytes?: number[] | null;
   }) => {
     invalidateCache("dashboard_bootstrap");
-    if (isTauriRuntime()) {
+    if (shouldUseRemoteOrTauri()) {
       return callIpc<JsonDocument<AttendanceRecordPayload>>("commit_attendance_record", args);
     }
     const docId = `att_${args.classId}_${args.date}_${args.sessionSlot}`;
@@ -932,7 +1020,7 @@ export const tauriApi = {
   getClassAttendanceLedger: async (
     classId: string
   ): Promise<JsonDocument<AttendanceRecordPayload>[]> => {
-    if (isTauriRuntime()) return callIpc("get_class_attendance_ledger", { classId });
+    if (shouldUseRemoteOrTauri()) return callIpc("get_class_attendance_ledger", { classId });
     return devReadTable<AttendanceRecordPayload>("attendance_records").filter(
       (r) => r.payload.class_id === classId
     );
@@ -941,11 +1029,11 @@ export const tauriApi = {
     classId: string,
     thresholdPct?: number
   ): Promise<LowAttendanceAlert[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_low_attendance_alerts", { classId, thresholdPct: thresholdPct ?? 75.0 })
       : [],
   getAttendancePolicy: async (): Promise<AttendancePolicy> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_attendance_policy")
       : {
           min_required_pct: 75,
@@ -957,21 +1045,21 @@ export const tauriApi = {
           academic_year: "2026-2027",
         },
   saveAttendancePolicy: async (policy: AttendancePolicy): Promise<AttendancePolicy> =>
-    isTauriRuntime() ? callIpc("save_attendance_policy", { policy }) : policy,
+    shouldUseRemoteOrTauri() ? callIpc("save_attendance_policy", { policy }) : policy,
   listAttendanceHolidays: async (): Promise<JsonDocument<AttendanceHolidayPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_attendance_holidays") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_attendance_holidays") : [],
   upsertAttendanceHoliday: async (
     payload: AttendanceHolidayPayload,
     id?: string
   ): Promise<JsonDocument<AttendanceHolidayPayload>> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("upsert_attendance_holiday", { id: id ?? null, payload })
       : devUpsert("attendance_holidays", payload, id),
   deleteAttendanceHoliday: async (id: string): Promise<void> => {
-    if (isTauriRuntime()) return callIpc("delete_attendance_holiday", { id });
+    if (shouldUseRemoteOrTauri()) return callIpc("delete_attendance_holiday", { id });
   },
   getAdminAttendanceOverview: async (date: string): Promise<AdminAttendanceOverview> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_admin_attendance_overview", { date })
       : {
           date,
@@ -992,7 +1080,7 @@ export const tauriApi = {
     toDate: string,
     subjectCode?: string
   ): Promise<ClassAttendanceSummary> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_class_attendance_summary", {
           classId,
           fromDate,
@@ -1028,14 +1116,14 @@ export const tauriApi = {
   ): Promise<JsonDocument<FacultyAttendancePayload>> =>
     callIpc("commit_faculty_attendance", { date, recordedBy, entries }),
   getFacultyAttendanceByDate: async (date: string): Promise<FacultyAttendancePayload> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_faculty_attendance_by_date", { date })
       : { date, recorded_by: "admin", entries: [] },
   getFacultyAttendanceSummary: async (
     fromDate: string,
     toDate: string
   ): Promise<FacultyAttendanceSummaryRow[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_faculty_attendance_summary", { fromDate, toDate })
       : [],
   bulkImportClassRosterCsv: async (
@@ -1044,7 +1132,7 @@ export const tauriApi = {
   ): Promise<BulkRosterImportResult> =>
     callIpc("bulk_import_class_roster_csv", { classId, csvText }),
   exportAttendanceMusterCsv: async (classId: string, monthYyyyMm: string): Promise<string> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("export_attendance_muster_csv", { classId, monthYyyyMm })
       : "",
   exportAttendanceNoticePdf: async (
@@ -1052,7 +1140,7 @@ export const tauriApi = {
     studentId: string,
     schoolTitle?: string
   ): Promise<number[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("export_attendance_notice_pdf", {
           classId,
           studentId,
@@ -1062,29 +1150,29 @@ export const tauriApi = {
 
   // V2 Indian Education Standards & LMS Upgrades
   listCourseModules: async (classId: string): Promise<JsonDocument<CourseModulePayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_course_modules", { classId })
       : devReadTable<CourseModulePayload>("course_modules").filter(
           (m) => m.payload.class_id === classId
         ),
   upsertCourseModule: async (payload: CourseModulePayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<CourseModulePayload>>("upsert_course_module", {
           id: id ?? null,
           payload,
         })
       : devUpsert("course_modules", payload, id),
   reorderCourseModules: async (orderedIds: string[]): Promise<void> => {
-    if (isTauriRuntime()) return callIpc("reorder_course_modules", { orderedIds });
+    if (shouldUseRemoteOrTauri()) return callIpc("reorder_course_modules", { orderedIds });
   },
   getClassActivitiesOverview: async (classId: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<CourseModulePayload>[]>("get_class_activities_overview", { classId })
       : devReadTable<CourseModulePayload>("course_modules").filter(
           (m) => m.payload.class_id === classId && m.payload.module_kind !== "section"
         ),
   cloneClassTemplate: async (sourceClassId: string, newAcademicYear: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<CourseClassPayload>>("clone_class_template", {
           sourceClassId,
           newAcademicYear,
@@ -1101,7 +1189,7 @@ export const tauriApi = {
   listHolisticProgressCards: async (
     classId: string
   ): Promise<JsonDocument<HolisticProgressCardPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_holistic_progress_cards", { classId })
       : devReadTable<HolisticProgressCardPayload>("holistic_progress_cards").filter(
           (h) => h.payload.class_id === classId
@@ -1114,7 +1202,7 @@ export const tauriApi = {
     gradingScale: string;
   }) => callIpc<JsonDocument<HolisticProgressCardPayload>>("generate_holistic_progress_card", args),
   upsertHolisticProgressCard: async (payload: HolisticProgressCardPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<HolisticProgressCardPayload>>("upsert_holistic_progress_card", {
           id: id ?? null,
           payload,
@@ -1125,7 +1213,7 @@ export const tauriApi = {
           id ?? `hpc_${payload.student_id}_${payload.academic_year}_${payload.term_code}`
         ),
   exportHpcPdf: async (hpcId: string, destPath: string): Promise<string> =>
-    isTauriRuntime() ? callIpc("export_hpc_pdf", { hpcId, destPath }) : destPath,
+    shouldUseRemoteOrTauri() ? callIpc("export_hpc_pdf", { hpcId, destPath }) : destPath,
   transitionMarkingWorkflow: async (
     submissionId: string,
     nextStage: string,
@@ -1137,12 +1225,12 @@ export const tauriApi = {
       blindGradingEnabled,
     }),
   bulkReleaseGrades: async (testId: string): Promise<number> =>
-    isTauriRuntime() ? callIpc("bulk_release_grades", { testId }) : 0,
+    shouldUseRemoteOrTauri() ? callIpc("bulk_release_grades", { testId }) : 0,
   validateExamBlueprint: async (
     testId: string,
     gradeLevel: number
   ): Promise<ExamBlueprintValidationReport> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("validate_exam_blueprint", { testId, gradeLevel })
       : {
           total_marks: 0,
@@ -1157,11 +1245,11 @@ export const tauriApi = {
     newAwardedMarks: number,
     reason: string
   ): Promise<number> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("regrade_test_question", { testId, questionId, newAwardedMarks, reason })
       : 0,
   upsertAttendanceCondonation: async (payload: AttendanceCondonationPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<AttendanceCondonationPayload>>("upsert_attendance_condonation", {
           id: id ?? null,
           payload,
@@ -1170,13 +1258,13 @@ export const tauriApi = {
   listAttendanceCondonations: async (
     classId: string
   ): Promise<JsonDocument<AttendanceCondonationPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_attendance_condonations", { classId })
       : devReadTable<AttendanceCondonationPayload>("attendance_condonations").filter(
           (c) => c.payload.class_id === classId
         ),
   getAtRiskStudents: async (classId: string): Promise<AtRiskStudentReport[]> =>
-    isTauriRuntime() ? callIpc("get_at_risk_students", { classId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("get_at_risk_students", { classId }) : [],
   getDashboardBootstrap: async (
     classId?: string,
     forceRefresh = false
@@ -1186,7 +1274,7 @@ export const tauriApi = {
       invalidateCache(cacheKey);
     }
     return cachedCall(cacheKey, 15_000, async () => {
-      if (isTauriRuntime()) {
+      if (shouldUseRemoteOrTauri()) {
         return callIpc<DashboardBootstrap>("get_dashboard_bootstrap", {
           classId: classId ?? null,
         });
@@ -1268,29 +1356,29 @@ export const tauriApi = {
     });
   },
   listStudentGroups: async (classId: string): Promise<JsonDocument<StudentGroupPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_student_groups", { classId })
       : devReadTable<StudentGroupPayload>("student_groups").filter(
           (g) => g.payload.class_id === classId
         ),
   upsertStudentGroup: async (payload: StudentGroupPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<StudentGroupPayload>>("upsert_student_group", {
           id: id ?? null,
           payload,
         })
       : devUpsert("student_groups", payload, id),
   upsertCompetencyFramework: async (payload: CompetencyFrameworkPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<CompetencyFrameworkPayload>>("upsert_competency_framework", {
           id: id ?? null,
           payload,
         })
       : devUpsert("competency_frameworks", payload, id),
   listCompetencyFrameworks: async (): Promise<JsonDocument<CompetencyFrameworkPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_competency_frameworks") : devReadTable("competency_frameworks"),
+    shouldUseRemoteOrTauri() ? callIpc("list_competency_frameworks") : devReadTable("competency_frameworks"),
   recordStudentCompetency: async (payload: StudentCompetencyPayload) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<StudentCompetencyPayload>>("record_student_competency", { payload })
       : devUpsert(
           "student_competencies",
@@ -1300,11 +1388,11 @@ export const tauriApi = {
   getClassCompetencyMatrix: async (
     classId: string
   ): Promise<JsonDocument<StudentCompetencyPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_class_competency_matrix", { classId })
       : devReadTable("student_competencies"),
   upsertBadge: async (payload: BadgePayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<BadgePayload>>("upsert_badge", { id: id ?? null, payload })
       : devUpsert("badges", payload, id),
   awardBadge: async (args: {
@@ -1313,7 +1401,7 @@ export const tauriApi = {
     name: string;
     criteria: string;
   }) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<BadgePayload>>("award_badge", args)
       : devUpsert<BadgePayload>("badges", {
           class_id: args.classId,
@@ -1325,20 +1413,20 @@ export const tauriApi = {
           open_badges_jsonld: {},
         }),
   listBadges: async (classId: string): Promise<JsonDocument<BadgePayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_badges", { classId })
       : devReadTable<BadgePayload>("badges").filter((b) => b.payload.class_id === classId),
   listGlossaryEntries: async (): Promise<JsonDocument<GlossaryEntryPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_glossary_entries") : devReadTable("glossaries"),
+    shouldUseRemoteOrTauri() ? callIpc("list_glossary_entries") : devReadTable("glossaries"),
   upsertGlossaryEntry: async (payload: GlossaryEntryPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<GlossaryEntryPayload>>("upsert_glossary_entry", {
           id: id ?? null,
           payload,
         })
       : devUpsert("glossaries", payload, id),
   upsertClassroomActivity: async (payload: ClassroomActivityPayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<ClassroomActivityPayload>>("upsert_classroom_activity", {
           id: id ?? null,
           payload,
@@ -1347,22 +1435,22 @@ export const tauriApi = {
   listClassroomActivities: async (
     classId: string
   ): Promise<JsonDocument<ClassroomActivityPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_classroom_activities", { classId })
       : devReadTable<ClassroomActivityPayload>("classroom_activities").filter(
           (a) => a.payload.class_id === classId
         ),
   upsertReportTemplate: async (payload: ReportTemplatePayload, id?: string) =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc<JsonDocument<ReportTemplatePayload>>("upsert_report_template", {
           id: id ?? null,
           payload,
         })
       : devUpsert("report_templates", payload, id),
   runCustomReport: async (dataSource: string, classId: string) =>
-    isTauriRuntime() ? callIpc<unknown[]>("run_custom_report", { dataSource, classId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc<unknown[]>("run_custom_report", { dataSource, classId }) : [],
   getAiSettings: async (): Promise<AiSettings> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_ai_settings")
       : (devGetSetting<AiSettings>("ai_gateway_settings") ?? {
           enabled: false,
@@ -1387,11 +1475,11 @@ export const tauriApi = {
   listExamVerificationBoards: async (): Promise<
     import("./types").ExamBoardProvider[]
   > =>
-    isTauriRuntime() ? callIpc("list_exam_verification_boards") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_exam_verification_boards") : [],
   getExamVerificationApiConfig: async (): Promise<
     import("./types").ExamVerificationApiConfigView
   > =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_exam_verification_api_config")
       : { base_url: "https://apisetu.gov.in", client_id: "", has_api_key: false },
   saveExamVerificationApiConfig: async (
@@ -1403,7 +1491,7 @@ export const tauriApi = {
   getSavedStudentExamResults: async (
     studentId: string
   ): Promise<import("./types").StudentExamVerificationBundle | null> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_saved_student_exam_results", { studentId })
       : null,
   fetchStudentExamResults: async (params: {
@@ -1418,7 +1506,7 @@ export const tauriApi = {
 
   // Slide Show & Presentation Studio (MCraft Slide Studio / DeckCraft Engine)
   getSlideEngineStatus: async (): Promise<import("./types").SlideEngineStatus> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_slide_engine_status")
       : {
           available: false,
@@ -1433,7 +1521,7 @@ export const tauriApi = {
     classId?: string,
     subjectCode?: string
   ): Promise<import("./types").SlideDeckRecord[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_slide_decks", {
           classId: classId ?? null,
           subjectCode: subjectCode ?? null,
@@ -1642,7 +1730,7 @@ export const tauriApi = {
 
   // Prepare Notes Studio (WordCraft + Clean-Room MIT Pure-Rust Indic IME)
   getNotesEngineStatus: async (): Promise<import("./types").NotesEngineStatus> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_notes_engine_status")
       : {
           wordcraft_available: false,
@@ -1655,13 +1743,13 @@ export const tauriApi = {
           notes_root: "",
         },
   indicListLanguages: async (): Promise<import("./types").IndicLanguageInfo[]> =>
-    isTauriRuntime() ? callIpc("indic_list_languages") : [],
+    shouldUseRemoteOrTauri() ? callIpc("indic_list_languages") : [],
   indicTransliterate: async (
     langCode: string,
     input: string,
     limit?: number
   ): Promise<import("./types").IndicCandidate[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("indic_transliterate", { langCode, input, limit: limit ?? 9 })
       : [],
   indicReverseTransliterate: async (
@@ -1674,7 +1762,7 @@ export const tauriApi = {
     romanKey: string,
     indicWord: string
   ): Promise<void> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("indic_learn_word", { langCode, romanKey, indicWord })
       : undefined,
   indicUnlearnWord: async (langCode: string, indicWord: string): Promise<void> =>
@@ -1684,7 +1772,7 @@ export const tauriApi = {
     page = 1,
     pageSize = 40
   ): Promise<import("./types").IndicCandidate[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("indic_recent_learned", { langCode, page, pageSize })
       : [],
   indicTrainFromNcertBook: async (langCode: string, bookId: string): Promise<number> =>
@@ -1697,7 +1785,7 @@ export const tauriApi = {
     classId?: string,
     subjectCode?: string
   ): Promise<import("./types").PreparedNoteRecord[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_prepared_notes", {
           classId: classId ?? null,
           subjectCode: subjectCode ?? null,
@@ -1795,14 +1883,14 @@ export const tauriApi = {
 
   // Prepare Notes Studio Upgrades
   listNoteWorkspaces: async (): Promise<import("./types").NoteWorkspaceRecord[]> =>
-    isTauriRuntime() ? callIpc("list_note_workspaces") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_note_workspaces") : [],
   createNoteWorkspace: async (
     name: string,
     template: string
   ): Promise<import("./types").NoteWorkspaceRecord> =>
     callIpc("create_note_workspace", { name, template }),
   listNoteFolders: async (workspaceId: string): Promise<import("./types").NoteFolderRecord[]> =>
-    isTauriRuntime() ? callIpc("list_note_folders", { workspaceId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_note_folders", { workspaceId }) : [],
   upsertNoteFolder: async (
     id: string | null,
     payload: import("./types").NoteFolderPayload
@@ -1811,7 +1899,7 @@ export const tauriApi = {
   deleteNoteFolder: async (folderId: string): Promise<void> =>
     callIpc("delete_note_folder", { folderId }),
   listNoteFilters: async (workspaceId: string): Promise<import("./types").NoteFilterRecord[]> =>
-    isTauriRuntime() ? callIpc("list_note_filters", { workspaceId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_note_filters", { workspaceId }) : [],
   upsertNoteFilter: async (
     id: string | null,
     payload: import("./types").NoteFilterPayload
@@ -1843,7 +1931,7 @@ export const tauriApi = {
   ): Promise<import("./types").PreparedNoteRecord> =>
     callIpc("restore_note_snapshot", { noteId, snapshotId }),
   listNoteBacklinks: async (noteId: string): Promise<import("./types").BacklinkHit[]> =>
-    isTauriRuntime() ? callIpc("list_note_backlinks", { noteId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_note_backlinks", { noteId }) : [],
   analyzeNoteWriting: async (
     text: string,
     languageCode: string,
@@ -1857,7 +1945,7 @@ export const tauriApi = {
   applyNoteWritingTransform: async (text: string, kind: string): Promise<string> =>
     callIpc("apply_note_writing_transform", { text, kind }),
   listNoteWritingHistory: async (days = 7): Promise<import("./types").DailyWritingEntry[]> =>
-    isTauriRuntime() ? callIpc("list_note_writing_history", { days }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_note_writing_history", { days }) : [],
   recordNoteWritingProgress: async (
     wordsDelta: number,
     totalWords: number,
@@ -1913,9 +2001,9 @@ export const tauriApi = {
   }): Promise<void> => callIpc("save_indic_proofread_override", args),
   // indic-dict Pure-Rust StarDict Engine & Pack Manager
   stardictListCatalog: async (): Promise<import("./types").StarDictCatalogItem[]> =>
-    isTauriRuntime() ? callIpc("stardict_list_catalog") : [],
+    shouldUseRemoteOrTauri() ? callIpc("stardict_list_catalog") : [],
   stardictListInstalledPacks: async (): Promise<import("./types").StarDictPackRecord[]> =>
-    isTauriRuntime() ? callIpc("stardict_list_installed_packs") : [],
+    shouldUseRemoteOrTauri() ? callIpc("stardict_list_installed_packs") : [],
   stardictInstallPack: async (packId: string): Promise<import("./types").StarDictPackRecord> =>
     callIpc("stardict_install_pack", { packId }),
   stardictImportLocalPack: async (args: {
@@ -1925,7 +2013,7 @@ export const tauriApi = {
   }): Promise<import("./types").StarDictPackRecord> =>
     callIpc("stardict_import_local_pack", args),
   stardictScanSystemPacks: async (): Promise<import("./types").StarDictPackRecord[]> =>
-    isTauriRuntime() ? callIpc("stardict_scan_system_packs") : [],
+    shouldUseRemoteOrTauri() ? callIpc("stardict_scan_system_packs") : [],
   stardictTogglePack: async (args: {
     packId: string;
     enabled: boolean;
@@ -1938,7 +2026,7 @@ export const tauriApi = {
     langCode?: string | null,
     limit?: number
   ): Promise<import("./types").StarDictLookupEntry[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("stardict_lookup_word", {
           query,
           langCode: langCode ?? null,
@@ -1950,7 +2038,7 @@ export const tauriApi = {
     langCode?: string | null,
     limit?: number
   ): Promise<import("./types").StarDictSuggestion[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("stardict_suggest_headwords", {
           prefix,
           langCode: langCode ?? null,
@@ -1985,7 +2073,7 @@ export const tauriApi = {
   buildDocumentWatermarkProfile: async (
     sampledPages: import("./types").RawPdfTextItem[][]
   ): Promise<string[]> =>
-    isTauriRuntime() ? callIpc("build_document_watermark_profile", { sampledPages }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("build_document_watermark_profile", { sampledPages }) : [],
   // Pure-Rust Sarvam AI Translation (API key stays in Rust/SQLCipher)
   translateTextSarvam: async (req: {
     input: string;
@@ -2021,7 +2109,7 @@ export const tauriApi = {
     classId: string,
     subjectCode: string
   ): Promise<JsonDocument<import("./types").GradebookCategoryPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_gradebook_categories", { classId, subjectCode })
       : [],
   computeWeightedGradebook: async (
@@ -2038,7 +2126,7 @@ export const tauriApi = {
   listRubrics: async (
     subjectCode?: string
   ): Promise<JsonDocument<import("./types").RubricPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_rubrics", { subjectCode: subjectCode ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_rubrics", { subjectCode: subjectCode ?? null }) : [],
   applyRubricGrade: async (
     submissionId: string,
     rubricId: string,
@@ -2062,7 +2150,7 @@ export const tauriApi = {
   getClassCompletionMatrix: async (
     classId: string
   ): Promise<import("./types").ClassCompletionMatrix> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_class_completion_matrix", { classId })
       : {
           class_id: classId,
@@ -2076,7 +2164,7 @@ export const tauriApi = {
     toDate: string,
     classId?: string
   ): Promise<import("./types").AcademicCalendarEvent[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_unified_academic_calendar", {
           fromDate,
           toDate,
@@ -2108,7 +2196,7 @@ export const tauriApi = {
       includeSchoolEvents: opts?.includeSchoolEvents ?? true,
     }),
   getAcademicCalendarConfig: async (): Promise<import("./types").AcademicCalendarConfig> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_academic_calendar_config")
       : {
           academic_year: "2026-2027",
@@ -2125,7 +2213,7 @@ export const tauriApi = {
   saveAcademicCalendarConfig: async (
     config: import("./types").AcademicCalendarConfig
   ): Promise<import("./types").AcademicCalendarConfig> =>
-    isTauriRuntime() ? callIpc("save_academic_calendar_config", { config }) : config,
+    shouldUseRemoteOrTauri() ? callIpc("save_academic_calendar_config", { config }) : config,
   syncIndianHolidays: async (params: {
     regionCode: string;
     academicYear: string;
@@ -2134,7 +2222,7 @@ export const tauriApi = {
     includeCentral: boolean;
     includeRestricted: boolean;
   }): Promise<import("./types").HolidaySyncResult> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("sync_indian_holidays", params)
       : {
           synced_count: 3,
@@ -2149,7 +2237,7 @@ export const tauriApi = {
     toDate?: string,
     classId?: string
   ): Promise<import("./types").WorkingDaysSummary> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_working_days_summary", {
           fromDate: fromDate ?? null,
           toDate: toDate ?? null,
@@ -2173,7 +2261,7 @@ export const tauriApi = {
     date: string,
     classId?: string
   ): Promise<import("./types").DateConflictCheck> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("check_academic_date_conflict", { date, classId: classId ?? null })
       : {
           date,
@@ -2188,7 +2276,7 @@ export const tauriApi = {
   getNextUpcomingHoliday: async (
     includeRestricted = false
   ): Promise<import("./types").NextHolidayInfo | null> =>
-    isTauriRuntime() ? callIpc("get_next_upcoming_holiday", { includeRestricted }) : null,
+    shouldUseRemoteOrTauri() ? callIpc("get_next_upcoming_holiday", { includeRestricted }) : null,
   upsertSchoolCalendarEvent: async (
     payload: Record<string, unknown>,
     id?: string
@@ -2204,7 +2292,7 @@ export const tauriApi = {
   ): Promise<JsonDocument<import("./types").QuestionBankPayload>> =>
     callIpc("upsert_question_bank", { id: id ?? null, payload }),
   listQuestionBanks: async (): Promise<JsonDocument<import("./types").QuestionBankPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_question_banks") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_question_banks") : [],
   upsertQuestionCategory: async (
     payload: import("./types").QuestionCategoryPayload,
     id?: string
@@ -2213,14 +2301,14 @@ export const tauriApi = {
   listQuestionCategories: async (
     bankId?: string
   ): Promise<JsonDocument<import("./types").QuestionCategoryPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_question_categories", { bankId: bankId ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_question_categories", { bankId: bankId ?? null }) : [],
   searchSharedQuestions: async (args: {
     query: string;
     bankId?: string;
     categoryId?: string;
     tag?: string;
   }): Promise<JsonDocument<QuestionPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("search_shared_questions", {
           query: args.query,
           bankId: args.bankId ?? null,
@@ -2263,7 +2351,7 @@ export const tauriApi = {
   listPeerReviews: async (
     assignmentId: string
   ): Promise<JsonDocument<import("./types").PeerReviewPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_peer_reviews", { assignmentId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_peer_reviews", { assignmentId }) : [],
   submitPeerReview: async (
     reviewId: string,
     score: number,
@@ -2294,7 +2382,7 @@ export const tauriApi = {
   listForumPosts: async (
     forumId: string
   ): Promise<JsonDocument<import("./types").ForumPostPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_forum_posts", { forumId }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_forum_posts", { forumId }) : [],
   createForumPost: async (
     payload: import("./types").ForumPostPayload
   ): Promise<JsonDocument<import("./types").ForumPostPayload>> =>
@@ -2310,26 +2398,44 @@ export const tauriApi = {
   ): Promise<JsonDocument<import("./types").CohortPayload>> =>
     callIpc("upsert_cohort", { id: id ?? null, payload }),
   listCohorts: async (): Promise<JsonDocument<import("./types").CohortPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_cohorts") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_cohorts") : [],
   upsertUserProfile: async (
     displayName: string,
     role: string,
     rawPin?: string,
     id?: string
-  ): Promise<JsonDocument<import("./types").UserProfilePayload>> =>
-    callIpc("upsert_user_profile", {
-      id: id ?? null,
-      displayName,
-      role,
-      rawPin: rawPin ?? null,
-    }),
-  listUserProfiles: async (): Promise<JsonDocument<import("./types").UserProfilePayload>[]> =>
-    isTauriRuntime() ? callIpc("list_user_profiles") : [],
+  ): Promise<import("./types").UserProfilePublic> =>
+    isTauriRuntime()
+      ? callIpc("upsert_user_profile", {
+          id: id ?? null,
+          displayName,
+          role,
+          rawPin: rawPin ?? null,
+        })
+      : tauriApi.adminUpsertStaffProfile({
+          id: id ?? null,
+          display_name: displayName,
+          role: role as import("./types").RoleKey,
+          raw_pin: rawPin ?? null,
+          assigned_class_ids: [],
+          assigned_subjects: [],
+          is_active: 1,
+          create_linked_teacher: false,
+        }),
+  listUserProfiles: async (): Promise<import("./types").UserProfilePublic[]> =>
+    isTauriRuntime() ? callIpc("list_user_profiles") : devAuthState.profiles,
   switchActiveProfile: async (
     profileId: string,
     pin: string
-  ): Promise<JsonDocument<import("./types").UserProfilePayload>> =>
-    callIpc("switch_active_profile", { profileId, pin }),
+  ): Promise<import("./types").UserProfilePublic> => {
+    if (isTauriRuntime()) {
+      return callIpc("switch_active_profile", { profileId, pin });
+    }
+    const sess = await tauriApi.signInProfile(profileId, pin);
+    return (
+      devAuthState.profiles.find((p) => p.id === sess.profile_id) ?? devAuthState.profiles[0]
+    );
+  },
   runAcademicYearRollover: async (
     plan: import("./types").YearRolloverPlan
   ): Promise<import("./types").YearRolloverResult> =>
@@ -2339,7 +2445,7 @@ export const tauriApi = {
   listScormPackages: async (
     classId?: string
   ): Promise<JsonDocument<import("./types").ScormPackagePayload>[]> =>
-    isTauriRuntime() ? callIpc("list_scorm_packages", { classId: classId ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_scorm_packages", { classId: classId ?? null }) : [],
   scormCommitCmi: async (
     cmiData: Record<string, string>,
     studentId?: string,
@@ -2376,7 +2482,7 @@ export const tauriApi = {
   listInterventionLogs: async (
     studentId?: string
   ): Promise<JsonDocument<import("./types").InterventionLogPayload>[]> =>
-    isTauriRuntime() ? callIpc("list_intervention_logs", { studentId: studentId ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_intervention_logs", { studentId: studentId ?? null }) : [],
   ollamaGenerateLocal: async (req: {
     model: string;
     prompt: string;
@@ -2387,74 +2493,74 @@ export const tauriApi = {
 
   // ISO 21001:2025 (EOMS) Quality Management, Inclusive IEP & Audit Center
   eomsGetReadinessReport: async (academicYear: string): Promise<Record<string, unknown>> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("eoms_get_readiness_report", { academicYear })
       : { academic_year: academicYear, overall_score_pct: 0, clauses: [], top_blockers: [], open_capa_count: 0, open_major_nc_count: 0 },
   eomsUpsertGovernanceRecord: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_governance_record", { payload }),
   eomsListGovernanceRecords: async (recordKind?: string, academicYear?: string): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_governance_records", { recordKind: recordKind ?? null, academicYear: academicYear ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_governance_records", { recordKind: recordKind ?? null, academicYear: academicYear ?? null }) : [],
   eomsUpsertPlanningItem: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_planning_item", { payload }),
   eomsListPlanningItems: async (itemKind?: string, status?: string): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_planning_items", { itemKind: itemKind ?? null, status: status ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_planning_items", { itemKind: itemKind ?? null, status: status ?? null }) : [],
   eomsUpsertEducatorCompetency: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_educator_competency", { payload }),
   eomsGetEducatorCpdSummary: async (academicYear: string): Promise<Array<Record<string, unknown>>> =>
-    isTauriRuntime() ? callIpc("eoms_get_educator_cpd_summary", { academicYear }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_get_educator_cpd_summary", { academicYear }) : [],
   eomsUpsertDocumentedInfo: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_documented_info", { payload }),
   eomsListDocumentedInfo: async (lifecycleStatus?: string): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_documented_info", { lifecycleStatus: lifecycleStatus ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_documented_info", { lifecycleStatus: lifecycleStatus ?? null }) : [],
   eomsUpsertExternalProvider: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_external_provider", { payload }),
   eomsListExternalProviders: async (): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_external_providers", {}) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_external_providers", {}) : [],
   eomsUpsertStudentIep: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_student_iep", { payload }),
   eomsListStudentIeps: async (classId?: string, academicYear?: string): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_student_ieps", { classId: classId ?? null, academicYear: academicYear ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_student_ieps", { classId: classId ?? null, academicYear: academicYear ?? null }) : [],
   eomsResolveExamAccommodations: async (studentId: string, baseDurationMins: number): Promise<Record<string, unknown>> =>
     callIpc("eoms_resolve_exam_accommodations", { studentId, baseDurationMins }),
   eomsUpsertAssessmentGovernance: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_assessment_governance", { payload }),
   eomsListAssessmentGovernance: async (govKind?: string, targetEntityId?: string): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_assessment_governance", { govKind: govKind ?? null, targetEntityId: targetEntityId ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_assessment_governance", { govKind: govKind ?? null, targetEntityId: targetEntityId ?? null }) : [],
   eomsCheckGraderCoi: async (graderId: string, studentId: string): Promise<{ has_conflict: boolean; severity: string; reason?: string | null; requires_second_marker: boolean }> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("eoms_check_grader_coi", { graderId, studentId })
       : { has_conflict: false, severity: "none", requires_second_marker: false },
   eomsSubmitSatisfactionSurvey: async (payload: Record<string, unknown>) =>
     callIpc("eoms_submit_satisfaction_survey", { payload }),
   eomsGetSatisfactionSummary: async (academicYear: string): Promise<Record<string, unknown>> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("eoms_get_satisfaction_summary", { academicYear })
       : { academic_year: academicYear, groups: [], all_groups_covered: false, missing_groups: ["learner", "beneficiary", "staff"] },
   eomsUpsertInternalAudit: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_internal_audit", { payload }),
   eomsListInternalAudits: async (auditCycle?: string): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_internal_audits", { auditCycle: auditCycle ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_internal_audits", { auditCycle: auditCycle ?? null }) : [],
   eomsValidateAuditorIndependence: async (auditorId: string, clauseRef: string, ownerId?: string): Promise<{ independent: boolean; reason?: string | null }> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("eoms_validate_auditor_independence", { auditorId, clauseRef, ownerId: ownerId ?? null })
       : { independent: true },
   eomsUpsertCapa: async (payload: Record<string, unknown>) =>
     callIpc("eoms_upsert_capa", { payload }),
   eomsListCapas: async (status?: string): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_capas", { status: status ?? null }) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_capas", { status: status ?? null }) : [],
   eomsGenerateManagementReviewPacket: async (academicYear: string): Promise<Record<string, unknown>> =>
     callIpc("eoms_generate_management_review_packet", { academicYear }),
   eomsSaveManagementReview: async (payload: Record<string, unknown>) =>
     callIpc("eoms_save_management_review", { payload }),
   eomsListManagementReviews: async (): Promise<Array<{ id: string; payload: Record<string, unknown> }>> =>
-    isTauriRuntime() ? callIpc("eoms_list_management_reviews", {}) : [],
+    shouldUseRemoteOrTauri() ? callIpc("eoms_list_management_reviews", {}) : [],
   eomsQueryAuditTrail: async (filters?: {
     eventType?: string;
     actorId?: string;
     search?: string;
     limit?: number;
   }): Promise<Array<{ id: string; event_type: string; actor_id: string; target_id: string; details: Record<string, unknown>; created_at: string }>> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("eoms_query_audit_trail", {
           eventType: filters?.eventType ?? null,
           actorId: filters?.actorId ?? null,
@@ -2467,13 +2573,13 @@ export const tauriApi = {
 
   // All-India Class 10/11/12 & JEE/NEET Exam Prep & One-Click Paper Engine
   listIndianExamBoards: async (): Promise<import("./types").IndianExamBoardSpec[]> =>
-    isTauriRuntime() ? callIpc("list_indian_exam_boards") : [],
+    shouldUseRemoteOrTauri() ? callIpc("list_indian_exam_boards") : [],
   getSyllabusChapters: async (
     boardCode: string,
     grade: string,
     subjectCode: string
   ): Promise<JsonDocument<import("./types").SyllabusChapterPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("get_syllabus_chapters", { boardCode, grade, subjectCode })
       : [],
   listPyqPapers: async (filters?: {
@@ -2482,7 +2588,7 @@ export const tauriApi = {
     subjectCode?: string;
     year?: number;
   }): Promise<JsonDocument<import("./types").PyqPaperPayload>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_pyq_papers", {
           boardCode: filters?.boardCode ?? null,
           gradeOrExam: filters?.gradeOrExam ?? null,
@@ -2554,7 +2660,7 @@ export const tauriApi = {
     boardCode?: string;
     gradeOrExam?: string;
   }): Promise<JsonDocument<import("./types").GeneratedPaperRecord>[]> =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("list_generated_exam_papers", {
           boardCode: filters?.boardCode ?? null,
           gradeOrExam: filters?.gradeOrExam ?? null,
@@ -2601,7 +2707,7 @@ export const tauriApi = {
   checkMirageOcrStatus: async (): Promise<
     import("@/components/pdf/mirageTypes").MirageRuntimeStatus
   > =>
-    isTauriRuntime()
+    shouldUseRemoteOrTauri()
       ? callIpc("check_mirage_ocr_status")
       : {
           mirage_available: false,
@@ -2638,4 +2744,541 @@ export const tauriApi = {
     }),
   clearMirageOcrCache: async (pdfPath?: string): Promise<number> =>
     callIpc("clear_mirage_ocr_cache", { pdfPath: pdfPath ?? null }),
+
+  // First-Run Organization & Admin Setup Wizard + Profile Sign-In & RBAC
+  getBootstrapAuthState: async (): Promise<import("./types").BootstrapAuthState> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("get_bootstrap_auth_state");
+    }
+    return {
+      vault_initialized: true,
+      vault_unlocked: true,
+      setup_completed: devAuthState.setupCompleted,
+      needs_legacy_migration: false,
+      organization_profile: devAuthState.organization,
+      active_session: devAuthState.activeSession,
+      available_profiles: devAuthState.profiles.filter((p) => p.is_active !== 0),
+      require_profile_login_on_launch: devAuthState.requireLogin,
+    };
+  },
+  completeInitialSetup: async (
+    input: import("./types").CompleteInitialSetupInput
+  ): Promise<import("./types").BootstrapAuthState> => {
+    if (isTauriRuntime()) {
+      return callIpc("complete_initial_setup", { input });
+    }
+    const now = new Date().toISOString();
+    const adminId = `admin_${Date.now()}`;
+    const adminProfile: import("./types").UserProfilePublic = {
+      id: adminId,
+      display_name: input.admin_name.trim(),
+      role: "principal",
+      has_pin: true,
+      is_active: 1,
+      is_primary_admin: true,
+      designation: input.admin_designation ?? "Principal / Administrator",
+      email: input.admin_email ?? null,
+      employee_code: "ADMIN-001",
+      linked_teacher_id: null,
+      assigned_class_ids: [],
+      assigned_subjects: [],
+      must_change_pin: false,
+      last_login_at: now,
+      created_at: now,
+      updated_at: now,
+    };
+    const teachers: import("./types").UserProfilePublic[] = input.initial_teachers.map(
+      (t, idx) => ({
+        id: `prof_${Date.now()}_${idx}`,
+        display_name: t.display_name.trim(),
+        role: t.role,
+        has_pin: true,
+        is_active: 1,
+        is_primary_admin: false,
+        designation: t.designation ?? null,
+        email: t.email ?? null,
+        employee_code: `TCH-00${idx + 1}`,
+        linked_teacher_id: null,
+        assigned_class_ids: [],
+        assigned_subjects: t.subjects ?? [],
+        must_change_pin: true,
+        last_login_at: null,
+        created_at: now,
+        updated_at: now,
+      })
+    );
+    devAuthState.organization = input.organization;
+    devAuthState.profiles = [adminProfile, ...teachers];
+    devAuthState.pins.set(adminId, input.admin_pin);
+    teachers.forEach((p, i) => devAuthState.pins.set(p.id, input.initial_teachers[i].raw_pin));
+    devAuthState.setupCompleted = true;
+    devAuthState.requireLogin = input.require_profile_login_on_launch || teachers.length > 0;
+    devAuthState.activeSession = devSessionFromProfile(adminProfile);
+    return tauriApi.getBootstrapAuthState();
+  },
+  signInProfile: async (
+    profileId: string,
+    pin: string
+  ): Promise<import("./types").ActiveUserSession> => {
+    if (isTauriRuntime()) {
+      return callIpc("sign_in_profile", { profileId, pin });
+    }
+    const profile = devAuthState.profiles.find((p) => p.id === profileId);
+    if (!profile) throw new Error("Profile not found.");
+    const expected = devAuthState.pins.get(profileId);
+    if (expected && expected !== pin.trim()) {
+      throw new Error("Incorrect PIN. Please try again.");
+    }
+    const sess = devSessionFromProfile(profile);
+    devAuthState.activeSession = sess;
+    return sess;
+  },
+  signOutProfile: async (): Promise<void> => {
+    if (isTauriRuntime()) {
+      return callIpc("sign_out_profile");
+    }
+    devAuthState.activeSession = null;
+  },
+  getActiveSession: async (): Promise<import("./types").ActiveUserSession | null> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("get_active_session");
+    }
+    return devAuthState.activeSession;
+  },
+  updateMyPin: async (
+    currentPin: string,
+    newPin: string
+  ): Promise<import("./types").ActiveUserSession> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("update_my_pin", { currentPin, newPin });
+    }
+    const cur = devAuthState.activeSession;
+    if (!cur) throw new Error("No active session.");
+    const expected = devAuthState.pins.get(cur.profile_id);
+    if (expected && expected !== currentPin.trim()) {
+      throw new Error("Current PIN is incorrect.");
+    }
+    devAuthState.pins.set(cur.profile_id, newPin.trim());
+    const idx = devAuthState.profiles.findIndex((p) => p.id === cur.profile_id);
+    if (idx >= 0) {
+      devAuthState.profiles[idx] = { ...devAuthState.profiles[idx], must_change_pin: false };
+    }
+    const next = { ...cur, must_change_pin: false };
+    devAuthState.activeSession = next;
+    return next;
+  },
+  adminUpsertStaffProfile: async (
+    input: import("./types").AdminUpsertStaffInput
+  ): Promise<import("./types").UserProfilePublic> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("admin_upsert_staff_profile", { input });
+    }
+    const now = new Date().toISOString();
+    const id = input.id || `prof_${Date.now()}`;
+    const existing = devAuthState.profiles.find((p) => p.id === id);
+    const updated: import("./types").UserProfilePublic = {
+      id,
+      display_name: input.display_name.trim(),
+      role: input.role,
+      has_pin: Boolean(input.raw_pin?.trim() || existing?.has_pin),
+      is_active: input.is_active === 0 ? 0 : 1,
+      is_primary_admin: existing?.is_primary_admin ?? false,
+      designation: input.designation ?? null,
+      email: input.email ?? null,
+      employee_code: input.employee_code ?? null,
+      linked_teacher_id: input.linked_teacher_id ?? existing?.linked_teacher_id ?? null,
+      assigned_class_ids: input.assigned_class_ids,
+      assigned_subjects: input.assigned_subjects,
+      must_change_pin: existing?.must_change_pin ?? Boolean(input.raw_pin?.trim()),
+      last_login_at: existing?.last_login_at ?? null,
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+    };
+    if (input.raw_pin?.trim()) devAuthState.pins.set(id, input.raw_pin.trim());
+    const idx = devAuthState.profiles.findIndex((p) => p.id === id);
+    if (idx >= 0) devAuthState.profiles[idx] = updated;
+    else devAuthState.profiles.push(updated);
+    return updated;
+  },
+  adminDeleteStaffProfile: async (profileId: string): Promise<boolean> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("admin_delete_staff_profile", { profileId });
+    }
+    const target = devAuthState.profiles.find((p) => p.id === profileId);
+    if (!target) return false;
+    if (target.is_primary_admin) throw new Error("Primary Admin cannot be deleted.");
+    devAuthState.profiles = devAuthState.profiles.filter((p) => p.id !== profileId);
+    return true;
+  },
+  adminResetStaffPin: async (
+    profileId: string,
+    tempPin: string
+  ): Promise<import("./types").UserProfilePublic> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("admin_reset_staff_pin", { profileId, tempPin });
+    }
+    const idx = devAuthState.profiles.findIndex((p) => p.id === profileId);
+    if (idx < 0) throw new Error("Profile not found.");
+    devAuthState.pins.set(profileId, tempPin.trim());
+    devAuthState.profiles[idx] = {
+      ...devAuthState.profiles[idx],
+      has_pin: true,
+      must_change_pin: true,
+    };
+    return devAuthState.profiles[idx];
+  },
+  updateOrganizationProfile: async (
+    organization: import("./types").OrganizationProfile,
+    requireProfileLoginOnLaunch?: boolean
+  ): Promise<import("./types").OrganizationProfile> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("update_organization_profile", {
+        organization,
+        requireProfileLoginOnLaunch: requireProfileLoginOnLaunch ?? null,
+      });
+    }
+    devAuthState.organization = organization;
+    if (typeof requireProfileLoginOnLaunch === "boolean") {
+      devAuthState.requireLogin = requireProfileLoginOnLaunch;
+    }
+    return organization;
+  },
+
+  // ── School LAN Wi-Fi Multi-Teacher Host & Client Commands ──────────────────
+  schoolLanStart: async (
+    port?: number,
+    idleTimeoutMins?: number
+  ): Promise<SchoolLanHostStatus> =>
+    callIpc("school_lan_start", {
+      port: port ?? null,
+      idleTimeoutMins: idleTimeoutMins ?? null,
+    }),
+  schoolLanStop: async (): Promise<SchoolLanHostStatus> => callIpc("school_lan_stop"),
+  schoolLanGetStatus: async (): Promise<SchoolLanHostStatus> => callIpc("school_lan_get_status"),
+  schoolLanRegenerateJoinCode: async (): Promise<SchoolLanHostStatus> =>
+    callIpc("school_lan_regenerate_join_code"),
+  schoolLanRevokeSession: async (sessionId: string): Promise<SchoolLanHostStatus> =>
+    callIpc("school_lan_revoke_session", { sessionId }),
+  schoolLanTunnelStart: async (port?: number): Promise<CloudflareTunnelStatus> =>
+    callIpc("school_lan_tunnel_start", { port: port ?? null }),
+  schoolLanTunnelStop: async (): Promise<CloudflareTunnelStatus> =>
+    callIpc("school_lan_tunnel_stop"),
+  schoolLanTunnelGetStatus: async (): Promise<CloudflareTunnelStatus> =>
+    callIpc("school_lan_tunnel_get_status"),
+  schoolLanTunnelInstallCloudflared: async (): Promise<CloudflareTunnelStatus> =>
+    callIpc("school_lan_tunnel_install_cloudflared"),
+
+  lanDiscoverHosts: async (timeoutMs?: number): Promise<DiscoveredLanHost[]> =>
+    callIpc("lan_discover_hosts", { timeoutMs: timeoutMs ?? 1500 }),
+  lanClientProbeHost: async (hostIp: string, port: number): Promise<LanHostHealth> =>
+    callIpc("lan_client_probe_host", { hostIp, port }),
+  lanClientVerifyJoinCode: async (
+    hostIp: string,
+    port: number,
+    joinCode: string
+  ): Promise<LanStaffProfilePublic[]> =>
+    callIpc("lan_client_verify_join_code", { hostIp, port, joinCode }),
+  lanClientLogin: async (params: {
+    hostIp: string;
+    port: number;
+    joinCode: string;
+    profileId: string;
+    pin: string;
+    deviceLabel: string;
+  }): Promise<LanClientStatus> => callIpc("lan_client_login", params),
+  lanClientLogout: async (): Promise<void> => callIpc("lan_client_logout"),
+  lanClientGetStatus: async (): Promise<LanClientStatus> => callIpc("lan_client_get_status"),
+
+  // Browser LAN Mode Helpers (same-origin fetch when served from Host PC port 8421)
+  detectBrowserLanMode: async (): Promise<{
+    mode: "lan_browser";
+    school_name: string;
+    host_ip: string;
+    port: number;
+  } | null> => {
+    if (isTauriRuntime()) return null;
+    try {
+      const res = await fetch("/api/lan/mode", { credentials: "include" });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        mode?: string;
+        school_name?: string;
+        host_ip?: string;
+        port?: number;
+      };
+      if (data.mode === "lan_browser") {
+        return {
+          mode: "lan_browser",
+          school_name: data.school_name || "MCraft School",
+          host_ip: data.host_ip || window.location.hostname,
+          port: data.port || Number(window.location.port) || 8421,
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+  browserLanCheckSession: async (): Promise<{
+    user: import("./types").ActiveUserSession;
+    school_name: string;
+  } | null> => {
+    try {
+      const res = await fetch("/api/lan/session", { credentials: "include" });
+      if (!res.ok) return null;
+      const body = (await res.json()) as {
+        ok?: boolean;
+        user?: import("./types").ActiveUserSession;
+        school_name?: string;
+      };
+      if (body.ok && body.user) {
+        return { user: body.user, school_name: body.school_name || "MCraft School" };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+  browserLanVerifyJoinCode: async (
+    joinCode: string
+  ): Promise<{ school_name: string; profiles: LanStaffProfilePublic[] }> => {
+    const res = await fetch("/api/lan/verify-code", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ join_code: joinCode.trim().replace(/-/g, "") }),
+    });
+    const body = (await res.json()) as {
+      valid?: boolean;
+      error?: string;
+      school_name?: string;
+      profiles?: LanStaffProfilePublic[];
+    };
+    if (!res.ok || !body.valid) {
+      throw new Error(body.error || "Invalid 6-digit School Join Code.");
+    }
+    return {
+      school_name: body.school_name || "MCraft School",
+      profiles: body.profiles || [],
+    };
+  },
+  browserLanLogin: async (params: {
+    joinCode: string;
+    profileId: string;
+    pin: string;
+    deviceLabel: string;
+  }): Promise<{ user: import("./types").ActiveUserSession; school_name: string }> => {
+    const res = await fetch("/api/lan/login", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        join_code: params.joinCode.trim().replace(/-/g, ""),
+        profile_id: params.profileId,
+        pin: params.pin,
+        device_label: params.deviceLabel,
+        client_kind: "web_browser",
+      }),
+    });
+    const body = (await res.json()) as {
+      ok?: boolean;
+      error?: string;
+      user?: import("./types").ActiveUserSession;
+      school_name?: string;
+    };
+    if (!res.ok || !body.ok || !body.user) {
+      throw new Error(body.error || "Sign-in failed.");
+    }
+    return { user: body.user, school_name: body.school_name || "MCraft School" };
+  },
+  browserLanLogout: async (): Promise<void> => {
+    await fetch("/api/lan/logout", { method: "POST", credentials: "include" }).catch(() => {});
+  },
+
+  // ── Hybrid Cloudflare Edge (1-Click Worker + D1 + DO) & Cloud-Folder Bridge ──
+  cfGetEdgeStatus: async (): Promise<import("./types").CloudflareEdgeStatus> =>
+    shouldUseRemoteOrTauri()
+      ? callIpc("cf_get_edge_status")
+      : {
+          configured: false,
+          has_api_token: false,
+          has_sync_secret: false,
+          config: null,
+          ics_feed_url: null,
+        },
+  cfDeployOneClick: async (
+    req: import("./types").CfDeployRequest
+  ): Promise<import("./types").CloudflareEdgeStatus> =>
+    callIpc("cf_deploy_one_click", { req }),
+  cfTestEdgeConnection: async (): Promise<import("./types").CfHealthReport> =>
+    callIpc("cf_test_edge_connection"),
+  cfDisconnectEdge: async (deleteRemoteWorkerFlag = false): Promise<void> =>
+    callIpc("cf_disconnect_edge", { deleteRemoteWorkerFlag }),
+  cfPublishCalendarIcs: async (timetableId?: string | null): Promise<string> =>
+    callIpc("cf_publish_calendar_ics", { timetableId: timetableId ?? null }),
+  cfGetWsConnectInfo: async (): Promise<import("./types").EdgeWsConnectInfo> =>
+    isTauriRuntime()
+      ? callIpc("cf_get_ws_connect_info")
+      : { worker_url: "", ws_base_url: "", sync_secret: "", configured: false },
+  cfListChannels: async (): Promise<import("./types").EdgeChannel[]> => {
+    if (shouldUseRemoteOrTauri()) return callIpc("cf_list_channels");
+    const now = new Date().toISOString();
+    return [
+      { id: "announcements", name: "announcements", kind: "announcement", created_by: "system", created_at: now },
+      { id: "staffroom", name: "staffroom", kind: "public", created_by: "system", created_at: now },
+      { id: "exams", name: "exams-coord", kind: "department", created_by: "system", created_at: now },
+    ];
+  },
+  cfCreateChannel: async (name: string, kind: string): Promise<import("./types").EdgeChannel> =>
+    shouldUseRemoteOrTauri()
+      ? callIpc("cf_create_channel", { name, kind })
+      : {
+          id: name.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+          name: name.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+          kind,
+          created_by: "preview",
+          created_at: new Date().toISOString(),
+        },
+  cfSyncMessages: async (channelId: string): Promise<import("./types").EdgeMessage[]> =>
+    shouldUseRemoteOrTauri() ? callIpc("cf_sync_messages", { channelId }) : [],
+  cfSendMessage: async (
+    channelId: string,
+    body: string,
+    attachmentRef?: string | null
+  ): Promise<import("./types").EdgeMessage> =>
+    shouldUseRemoteOrTauri()
+      ? callIpc("cf_send_message", { channelId, body, attachmentRef: attachmentRef ?? null })
+      : {
+          id: `msg_${Date.now()}`,
+          channel_id: channelId,
+          sender_id: "preview",
+          sender_name: "Principal (Preview)",
+          sender_role: "principal",
+          body,
+          attachment_ref: attachmentRef ?? null,
+          created_at: new Date().toISOString(),
+        },
+  cfSyncStickies: async (): Promise<import("./types").EdgeSticky[]> =>
+    shouldUseRemoteOrTauri() ? callIpc("cf_sync_stickies") : [],
+  cfUpsertSticky: async (
+    sticky: import("./types").EdgeSticky
+  ): Promise<import("./types").EdgeSticky> =>
+    shouldUseRemoteOrTauri() ? callIpc("cf_upsert_sticky", { sticky }) : sticky,
+  cloudBridgeDetectFolders: async (): Promise<import("./types").DetectedCloudFolder[]> =>
+    isTauriRuntime() ? callIpc("cloud_bridge_detect_folders") : [],
+  cloudBridgeGetStatus: async (): Promise<import("./types").CloudBridgeStatus> =>
+    isTauriRuntime()
+      ? callIpc("cloud_bridge_get_status")
+      : {
+          configured: false,
+          config: null,
+          file_count: 0,
+          subfolders_ready: false,
+          last_change_at: null,
+        },
+  cloudBridgeSetFolder: async (
+    path: string,
+    autoBackup: boolean
+  ): Promise<import("./types").CloudBridgeStatus> =>
+    callIpc("cloud_bridge_set_folder", { path, autoBackup }),
+};
+
+// In-memory browser-preview auth state (never persisted to localStorage per DPDP Act 2023)
+const devDefaultAdmin: import("./types").UserProfilePublic = {
+  id: "dev_admin_01",
+  display_name: "Principal (Preview)",
+  role: "principal",
+  has_pin: true,
+  is_active: 1,
+  is_primary_admin: true,
+  designation: "Principal / Administrator",
+  email: null,
+  employee_code: "ADMIN-001",
+  linked_teacher_id: null,
+  assigned_class_ids: [],
+  assigned_subjects: [],
+  must_change_pin: false,
+  last_login_at: null,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+};
+
+function devSessionFromProfile(
+  p: import("./types").UserProfilePublic
+): import("./types").ActiveUserSession {
+  return {
+    profile_id: p.id,
+    display_name: p.display_name,
+    role: p.role,
+    is_primary_admin: p.is_primary_admin,
+    designation: p.designation,
+    linked_teacher_id: p.linked_teacher_id,
+    assigned_class_ids: p.assigned_class_ids,
+    assigned_subjects: p.assigned_subjects,
+    must_change_pin: p.must_change_pin,
+    permissions:
+      p.role === "principal"
+        ? [
+            "manage_organization",
+            "manage_users",
+            "manage_vault",
+            "dpdp_manage",
+            "year_rollover",
+            "manage_classes",
+            "manage_teachers",
+            "purge_student",
+            "manage_timetable",
+            "manage_rooms",
+            "manage_attendance_policy",
+            "manage_faculty_attendance",
+            "delete_attendance_record",
+            "manage_calendar_config",
+            "manage_calendar_events",
+            "view_eoms",
+            "manage_eoms",
+            "manage_ai_and_ocr_runtime",
+            "manage_demo_data",
+            "view_audit_logs",
+            "bulk_release_grades",
+            "classroom_teach",
+          ]
+        : p.role === "hod"
+        ? [
+            "manage_classes",
+            "manage_teachers",
+            "manage_timetable",
+            "manage_faculty_attendance",
+            "manage_calendar_events",
+            "view_eoms",
+            "bulk_release_grades",
+            "classroom_teach",
+          ]
+        : p.role === "class_teacher"
+        ? ["bulk_release_grades", "classroom_teach"]
+        : ["classroom_teach"],
+  };
+}
+
+const devAuthState: {
+  setupCompleted: boolean;
+  requireLogin: boolean;
+  organization: import("./types").OrganizationProfile | null;
+  profiles: import("./types").UserProfilePublic[];
+  pins: Map<string, string>;
+  activeSession: import("./types").ActiveUserSession | null;
+} = {
+  setupCompleted: true,
+  requireLogin: false,
+  organization: {
+    school_name: "MCraft Demo Academy",
+    institution_type: "school_k12",
+    board_code: "CBSE",
+    region_code: "CENTRAL",
+    academic_calendar: "april_march",
+    academic_year: "2026-2027",
+    attendance_threshold: 75,
+  },
+  profiles: [devDefaultAdmin],
+  pins: new Map([["dev_admin_01", "1234"]]),
+  activeSession: devSessionFromProfile(devDefaultAdmin),
 };

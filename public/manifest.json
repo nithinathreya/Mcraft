@@ -1,0 +1,19 @@
+{
+  "name": "MCraft — Local-First Teacher Workspace",
+  "short_name": "MCraft",
+  "description": "Offline-first Indian Teacher LMS, Attendance, Timetable, Curriculum & Exam Suite",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F7F5F0",
+  "theme_color": "#1B5E4B",
+  "icons": [
+    {
+      "src": "/mcraft-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

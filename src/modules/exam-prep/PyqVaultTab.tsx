@@ -10,7 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
-import { isTauriRuntime, openInAppPortal, tauriApi } from "@/lib/tauriApi";
+import { isTauriRuntime, openInAppPortal, shouldUseRemoteOrTauri, tauriApi } from "@/lib/tauriApi";
 import type {
   IndianExamBoardSpec,
   JsonDocument,
@@ -166,7 +166,7 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
       const p = doc.payload;
       const url = kind === "answer_key" ? p.answer_key_url : p.source_url;
       const label = kind === "answer_key" ? "Answer Key" : "Question Paper";
-      if (!isTauriRuntime()) {
+      if (!shouldUseRemoteOrTauri()) {
         if (url) window.open(url, "_blank", "noopener,noreferrer");
         return;
       }
@@ -280,7 +280,7 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[200px] flex-1">
+          <div className="relative w-full flex-1 sm:w-auto sm:min-w-[200px]">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
             <input
               type="text"

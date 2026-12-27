@@ -88,14 +88,18 @@ fn persist_new_deck(
     Ok(saved)
 }
 
-#[tauri::command]
-pub async fn get_slide_engine_status(
-    state: State<'_, AppState>,
-) -> Result<SlideEngineStatus, AppError> {
+pub(crate) async fn get_slide_engine_status_lan_core(state: &AppState) -> Result<SlideEngineStatus, AppError> {
     let root = state.vault_root.clone();
     tokio::task::spawn_blocking(move || get_engine_status(&root))
         .await
         .map_err(|e| AppError::ExternalTool(format!("Status task failed: {e}")))
+}
+
+#[tauri::command]
+pub async fn get_slide_engine_status(
+    state: State<'_, AppState>,
+) -> Result<SlideEngineStatus, AppError> {
+    crate::commands::slideshow_cmd::get_slide_engine_status_lan_core(&state).await
 }
 
 #[tauri::command]
@@ -171,15 +175,7 @@ async fn persist_new_ir_deck(
     Ok(saved)
 }
 
-#[tauri::command]
-pub async fn create_slide_deck(
-    state: State<'_, AppState>,
-    title: String,
-    class_id: String,
-    subject_code: String,
-    template: Option<String>,
-    theme_id: Option<String>,
-) -> Result<SlideDeckRecord, AppError> {
+pub(crate) async fn create_slide_deck_lan_core(state: &AppState, title: String, class_id: String, subject_code: String, template: Option<String>, theme_id: Option<String>) -> Result<SlideDeckRecord, AppError> {
     let deck_id = format!("deck_{}", Uuid::new_v4().simple());
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
     let ir = crate::engines::slide_studio_rs::build_starter_ir(
@@ -211,10 +207,18 @@ pub async fn create_slide_deck(
 }
 
 #[tauri::command]
-pub async fn read_slide_deck_bytes(
+pub async fn create_slide_deck(
     state: State<'_, AppState>,
-    deck_id: String,
-) -> Result<Vec<u8>, AppError> {
+    title: String,
+    class_id: String,
+    subject_code: String,
+    template: Option<String>,
+    theme_id: Option<String>,
+) -> Result<SlideDeckRecord, AppError> {
+    crate::commands::slideshow_cmd::create_slide_deck_lan_core(&state, title, class_id, subject_code, template, theme_id).await
+}
+
+pub(crate) async fn read_slide_deck_bytes_lan_core(state: &AppState, deck_id: String) -> Result<Vec<u8>, AppError> {
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
     let deck_path = dir.join("deck.deckcraft");
     if !deck_path.exists() {
@@ -226,12 +230,14 @@ pub async fn read_slide_deck_bytes(
 }
 
 #[tauri::command]
-pub async fn save_slide_deck_bytes(
+pub async fn read_slide_deck_bytes(
     state: State<'_, AppState>,
     deck_id: String,
-    raw_bytes: Vec<u8>,
-    metadata_patch: Option<SlideDeckPayload>,
-) -> Result<SlideDeckRecord, AppError> {
+) -> Result<Vec<u8>, AppError> {
+    crate::commands::slideshow_cmd::read_slide_deck_bytes_lan_core(&state, deck_id).await
+}
+
+pub(crate) async fn save_slide_deck_bytes_lan_core(state: &AppState, deck_id: String, raw_bytes: Vec<u8>, metadata_patch: Option<SlideDeckPayload>) -> Result<SlideDeckRecord, AppError> {
     validate_deck_id(&deck_id)?;
     validate_zip_magic(&raw_bytes)?;
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
@@ -279,13 +285,22 @@ pub async fn save_slide_deck_bytes(
 }
 
 #[tauri::command]
-pub async fn delete_slide_deck(
+pub async fn save_slide_deck_bytes(
     state: State<'_, AppState>,
     deck_id: String,
+    raw_bytes: Vec<u8>,
+    metadata_patch: Option<SlideDeckPayload>,
+) -> Result<SlideDeckRecord, AppError> {
+    crate::commands::slideshow_cmd::save_slide_deck_bytes_lan_core(&state, deck_id, raw_bytes, metadata_patch).await
+}
+
+pub(crate) fn delete_slide_deck_lan_core(
+    state: &AppState,
+    deck_id: &str,
 ) -> Result<(), AppError> {
-    let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
+    let dir = deck_dir_safe(&state.vault_root, deck_id)?;
     state.with_pool(|pool| {
-        let _ = delete_by_id(pool, Table::Presentations, &deck_id)?;
+        let _ = delete_by_id(pool, Table::Presentations, deck_id)?;
         let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
         let _ = conn.execute(
             "DELETE FROM global_search_fts WHERE entity_id = ?1 AND entity_type = 'slideshow'",
@@ -296,13 +311,20 @@ pub async fn delete_slide_deck(
     if dir.exists() {
         let _ = std::fs::remove_dir_all(&dir);
     }
-    state.slide_undo.remove_deck(&deck_id);
+    state.slide_undo.remove_deck(deck_id);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn import_presentation_file(
+pub async fn delete_slide_deck(
     state: State<'_, AppState>,
+    deck_id: String,
+) -> Result<(), AppError> {
+    delete_slide_deck_lan_core(&state, &deck_id)
+}
+
+pub(crate) async fn import_presentation_file_lan_core(
+    state: &AppState,
     source_path: String,
     class_id: String,
     subject_code: String,
@@ -384,7 +406,7 @@ pub async fn import_presentation_file(
         thumbnail_rel_path: None,
         tags: vec!["imported".into()],
     };
-    let deck = persist_new_deck(&state, deck_id.clone(), payload, deck_path, dir)?;
+    let deck = persist_new_deck(state, deck_id.clone(), payload, deck_path, dir)?;
     // Force full IR hydration immediately so imported pictures, tables, charts, and shapes appear
     let _ = crate::engines::slide_studio_rs::force_rehydrate_ir_from_deckcraft(
         &state.vault_root,
@@ -400,10 +422,16 @@ pub async fn import_presentation_file(
 }
 
 #[tauri::command]
-pub async fn export_slide_deck(
+pub async fn import_presentation_file(
     state: State<'_, AppState>,
-    req: SlideExportRequest,
-) -> Result<Value, AppError> {
+    source_path: String,
+    class_id: String,
+    subject_code: String,
+) -> Result<SlideImportResult, AppError> {
+    import_presentation_file_lan_core(&state, source_path, class_id, subject_code).await
+}
+
+pub(crate) async fn export_slide_deck_lan_core(state: &AppState, req: SlideExportRequest) -> Result<Value, AppError> {
     let dir = deck_dir_safe(&state.vault_root, &req.deck_id)?;
     let deck_path = dir.join("deck.deckcraft");
     let ir_path = dir.join("deck.ir.json");
@@ -471,12 +499,14 @@ pub async fn export_slide_deck(
 }
 
 #[tauri::command]
-pub async fn render_slide_previews(
+pub async fn export_slide_deck(
     state: State<'_, AppState>,
-    deck_id: String,
-    slide_index: Option<u32>,
-    scale: Option<f32>,
-) -> Result<Vec<String>, AppError> {
+    req: SlideExportRequest,
+) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::export_slide_deck_lan_core(&state, req).await
+}
+
+pub(crate) async fn render_slide_previews_lan_core(state: &AppState, deck_id: String, slide_index: Option<u32>, scale: Option<f32>) -> Result<Vec<String>, AppError> {
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
     let deck_path = dir.join("deck.deckcraft");
     if !deck_path.exists() {
@@ -503,12 +533,16 @@ pub async fn render_slide_previews(
 }
 
 #[tauri::command]
-pub async fn render_transition_preview(
+pub async fn render_slide_previews(
     state: State<'_, AppState>,
     deck_id: String,
-    slide_index: u32,
-    timestamps: Vec<f32>,
+    slide_index: Option<u32>,
+    scale: Option<f32>,
 ) -> Result<Vec<String>, AppError> {
+    crate::commands::slideshow_cmd::render_slide_previews_lan_core(&state, deck_id, slide_index, scale).await
+}
+
+pub(crate) async fn render_transition_preview_lan_core(state: &AppState, deck_id: String, slide_index: u32, timestamps: Vec<f32>) -> Result<Vec<String>, AppError> {
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
     let deck_path = dir.join("deck.deckcraft");
     let out_file = dir
@@ -527,11 +561,16 @@ pub async fn render_transition_preview(
 }
 
 #[tauri::command]
-pub async fn execute_slide_commands(
+pub async fn render_transition_preview(
     state: State<'_, AppState>,
     deck_id: String,
-    commands: Vec<Value>,
-) -> Result<Value, AppError> {
+    slide_index: u32,
+    timestamps: Vec<f32>,
+) -> Result<Vec<String>, AppError> {
+    crate::commands::slideshow_cmd::render_transition_preview_lan_core(&state, deck_id, slide_index, timestamps).await
+}
+
+pub(crate) async fn execute_slide_commands_lan_core(state: &AppState, deck_id: String, commands: Vec<Value>) -> Result<Value, AppError> {
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
     let deck_path = dir.join("deck.deckcraft");
     let vault_root = state.vault_root.clone();
@@ -598,10 +637,23 @@ pub async fn execute_slide_commands(
 }
 
 #[tauri::command]
-pub async fn list_slide_engine_commands(filter: Option<String>) -> Result<Value, AppError> {
+pub async fn execute_slide_commands(
+    state: State<'_, AppState>,
+    deck_id: String,
+    commands: Vec<Value>,
+) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::execute_slide_commands_lan_core(&state, deck_id, commands).await
+}
+
+pub(crate) async fn list_slide_engine_commands_lan_core(filter: Option<String>) -> Result<Value, AppError> {
     tokio::task::spawn_blocking(move || list_commands(filter.as_deref()))
         .await
         .map_err(|e| AppError::ExternalTool(format!("List commands failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn list_slide_engine_commands(filter: Option<String>) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::list_slide_engine_commands_lan_core(filter).await
 }
 
 #[tauri::command]
@@ -629,11 +681,7 @@ pub async fn get_slide_mcp_config(state: State<'_, AppState>) -> Result<Value, A
     }))
 }
 
-#[tauri::command]
-pub async fn inspect_slide_deck(
-    state: State<'_, AppState>,
-    deck_id: String,
-) -> Result<Value, AppError> {
+pub(crate) async fn inspect_slide_deck_lan_core(state: &AppState, deck_id: String) -> Result<Value, AppError> {
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
     let deck_path = dir.join("deck.deckcraft");
     tokio::task::spawn_blocking(move || inspect_deck_info(&deck_path))
@@ -642,11 +690,14 @@ pub async fn inspect_slide_deck(
 }
 
 #[tauri::command]
-pub async fn inspect_slide_shapes(
+pub async fn inspect_slide_deck(
     state: State<'_, AppState>,
     deck_id: String,
-    slide_index: u32,
 ) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::inspect_slide_deck_lan_core(&state, deck_id).await
+}
+
+pub(crate) async fn inspect_slide_shapes_lan_core(state: &AppState, deck_id: String, slide_index: u32) -> Result<Value, AppError> {
     let dir = deck_dir_safe(&state.vault_root, &deck_id)?;
     let deck_path = dir.join("deck.deckcraft");
     if !deck_path.exists() {
@@ -658,11 +709,15 @@ pub async fn inspect_slide_shapes(
 }
 
 #[tauri::command]
-pub async fn generate_deck_from_study_plan(
+pub async fn inspect_slide_shapes(
     state: State<'_, AppState>,
-    study_plan_id: String,
-    theme_id: Option<String>,
-) -> Result<SlideDeckRecord, AppError> {
+    deck_id: String,
+    slide_index: u32,
+) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::inspect_slide_shapes_lan_core(&state, deck_id, slide_index).await
+}
+
+pub(crate) async fn generate_deck_from_study_plan_lan_core(state: &AppState, study_plan_id: String, theme_id: Option<String>) -> Result<SlideDeckRecord, AppError> {
     let plan_doc: JsonDocument<StudyPlanPayload> = state.with_pool(|pool| {
         get_json(pool, Table::StudyPlans, &study_plan_id)?
             .ok_or_else(|| AppError::NotFound("Study plan not found".into()))
@@ -696,13 +751,15 @@ pub async fn generate_deck_from_study_plan(
 }
 
 #[tauri::command]
-pub async fn generate_deck_from_ncert_chapter(
+pub async fn generate_deck_from_study_plan(
     state: State<'_, AppState>,
-    book_id: String,
-    chapter_id: String,
+    study_plan_id: String,
     theme_id: Option<String>,
-    class_id: Option<String>,
 ) -> Result<SlideDeckRecord, AppError> {
+    crate::commands::slideshow_cmd::generate_deck_from_study_plan_lan_core(&state, study_plan_id, theme_id).await
+}
+
+pub(crate) async fn generate_deck_from_ncert_chapter_lan_core(state: &AppState, book_id: String, chapter_id: String, theme_id: Option<String>, class_id: Option<String>) -> Result<SlideDeckRecord, AppError> {
     let book_doc: JsonDocument<NcertBookPayload> = state.with_pool(|pool| {
         get_json(pool, Table::NcertBooks, &book_id)?
             .ok_or_else(|| AppError::NotFound("NCERT book not found".into()))
@@ -747,14 +804,17 @@ pub async fn generate_deck_from_ncert_chapter(
 }
 
 #[tauri::command]
-pub async fn generate_quiz_deck_from_questions(
+pub async fn generate_deck_from_ncert_chapter(
     state: State<'_, AppState>,
-    question_ids: Vec<String>,
-    title: String,
-    class_id: String,
-    subject_code: String,
+    book_id: String,
+    chapter_id: String,
     theme_id: Option<String>,
+    class_id: Option<String>,
 ) -> Result<SlideDeckRecord, AppError> {
+    crate::commands::slideshow_cmd::generate_deck_from_ncert_chapter_lan_core(&state, book_id, chapter_id, theme_id, class_id).await
+}
+
+pub(crate) async fn generate_quiz_deck_from_questions_lan_core(state: &AppState, question_ids: Vec<String>, title: String, class_id: String, subject_code: String, theme_id: Option<String>) -> Result<SlideDeckRecord, AppError> {
     let qs: Vec<(String, QuestionPayload)> = state.with_pool(|pool| {
         let all: Vec<JsonDocument<QuestionPayload>> = list_json(pool, Table::Questions)?;
         let selected: Vec<(String, QuestionPayload)> = all
@@ -795,6 +855,18 @@ pub async fn generate_quiz_deck_from_questions(
         tags: vec!["quiz".into(), "generated".into()],
     };
     persist_new_ir_deck(&state, deck_id, payload, ir, dir).await
+}
+
+#[tauri::command]
+pub async fn generate_quiz_deck_from_questions(
+    state: State<'_, AppState>,
+    question_ids: Vec<String>,
+    title: String,
+    class_id: String,
+    subject_code: String,
+    theme_id: Option<String>,
+) -> Result<SlideDeckRecord, AppError> {
+    crate::commands::slideshow_cmd::generate_quiz_deck_from_questions_lan_core(&state, question_ids, title, class_id, subject_code, theme_id).await
 }
 
 #[tauri::command]
@@ -862,11 +934,7 @@ fn persist_ir_and_metadata(
     })
 }
 
-#[tauri::command]
-pub async fn slide_ir_load(
-    state: State<'_, AppState>,
-    deck_id: String,
-) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+pub(crate) async fn slide_ir_load_lan_core(state: &AppState, deck_id: String) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
     let (ir, _) = load_deck_ir_helper(&state, &deck_id)?;
     let (can_undo, can_redo) = state.slide_undo.status(&deck_id);
     Ok(crate::engines::slide_studio_rs::SlideIrEnvelope {
@@ -877,6 +945,21 @@ pub async fn slide_ir_load(
 }
 
 #[tauri::command]
+pub async fn slide_ir_load(
+    state: State<'_, AppState>,
+    deck_id: String,
+) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_load_lan_core(&state, deck_id).await
+}
+
+pub(crate) async fn slide_ir_upsert_element_lan_core(state: &AppState, deck_id: String, h: usize, v: usize, element: crate::engines::slide_studio_rs::SlideElement) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
+    state.slide_undo.push_undo(&deck_id, ir.clone());
+    crate::engines::slide_studio_rs::upsert_element_in_ir(&mut ir, h, v, element)?;
+    persist_ir_and_metadata(&state, &deck_id, &ir, payload)
+}
+
+#[tauri::command]
 pub async fn slide_ir_upsert_element(
     state: State<'_, AppState>,
     deck_id: String,
@@ -884,9 +967,13 @@ pub async fn slide_ir_upsert_element(
     v: usize,
     element: crate::engines::slide_studio_rs::SlideElement,
 ) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_upsert_element_lan_core(&state, deck_id, h, v, element).await
+}
+
+pub(crate) async fn slide_ir_delete_element_lan_core(state: &AppState, deck_id: String, h: usize, v: usize, element_id: String) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
     let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
     state.slide_undo.push_undo(&deck_id, ir.clone());
-    crate::engines::slide_studio_rs::upsert_element_in_ir(&mut ir, h, v, element)?;
+    crate::engines::slide_studio_rs::delete_element_in_ir(&mut ir, h, v, &element_id)?;
     persist_ir_and_metadata(&state, &deck_id, &ir, payload)
 }
 
@@ -898,10 +985,16 @@ pub async fn slide_ir_delete_element(
     v: usize,
     element_id: String,
 ) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_delete_element_lan_core(&state, deck_id, h, v, element_id).await
+}
+
+pub(crate) async fn slide_ir_add_slide_lan_core(state: &AppState, deck_id: String, h: usize, v: usize, direction: String, layout: String, title: String) -> Result<Value, AppError> {
     let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
     state.slide_undo.push_undo(&deck_id, ir.clone());
-    crate::engines::slide_studio_rs::delete_element_in_ir(&mut ir, h, v, &element_id)?;
-    persist_ir_and_metadata(&state, &deck_id, &ir, payload)
+    let (nh, nv) =
+        crate::engines::slide_studio_rs::add_slide_in_ir(&mut ir, h, v, &direction, &layout, &title)?;
+    let env = persist_ir_and_metadata(&state, &deck_id, &ir, payload)?;
+    Ok(json!({ "ir": env.ir, "can_undo": env.can_undo, "can_redo": env.can_redo, "h": nh, "v": nv }))
 }
 
 #[tauri::command]
@@ -914,10 +1007,13 @@ pub async fn slide_ir_add_slide(
     layout: String,
     title: String,
 ) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_add_slide_lan_core(&state, deck_id, h, v, direction, layout, title).await
+}
+
+pub(crate) async fn slide_ir_delete_slide_lan_core(state: &AppState, deck_id: String, h: usize, v: usize) -> Result<Value, AppError> {
     let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
     state.slide_undo.push_undo(&deck_id, ir.clone());
-    let (nh, nv) =
-        crate::engines::slide_studio_rs::add_slide_in_ir(&mut ir, h, v, &direction, &layout, &title)?;
+    let (nh, nv) = crate::engines::slide_studio_rs::delete_slide_in_ir(&mut ir, h, v)?;
     let env = persist_ir_and_metadata(&state, &deck_id, &ir, payload)?;
     Ok(json!({ "ir": env.ir, "can_undo": env.can_undo, "can_redo": env.can_redo, "h": nh, "v": nv }))
 }
@@ -929,9 +1025,13 @@ pub async fn slide_ir_delete_slide(
     h: usize,
     v: usize,
 ) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_delete_slide_lan_core(&state, deck_id, h, v).await
+}
+
+pub(crate) async fn slide_ir_duplicate_slide_lan_core(state: &AppState, deck_id: String, h: usize, v: usize) -> Result<Value, AppError> {
     let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
     state.slide_undo.push_undo(&deck_id, ir.clone());
-    let (nh, nv) = crate::engines::slide_studio_rs::delete_slide_in_ir(&mut ir, h, v)?;
+    let (nh, nv) = crate::engines::slide_studio_rs::duplicate_slide_in_ir(&mut ir, h, v)?;
     let env = persist_ir_and_metadata(&state, &deck_id, &ir, payload)?;
     Ok(json!({ "ir": env.ir, "can_undo": env.can_undo, "can_redo": env.can_redo, "h": nh, "v": nv }))
 }
@@ -943,9 +1043,14 @@ pub async fn slide_ir_duplicate_slide(
     h: usize,
     v: usize,
 ) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_duplicate_slide_lan_core(&state, deck_id, h, v).await
+}
+
+pub(crate) async fn slide_ir_reorder_slides_lan_core(state: &AppState, deck_id: String, from_h: usize, from_v: usize, to_h: usize, to_v: usize) -> Result<Value, AppError> {
     let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
     state.slide_undo.push_undo(&deck_id, ir.clone());
-    let (nh, nv) = crate::engines::slide_studio_rs::duplicate_slide_in_ir(&mut ir, h, v)?;
+    let (nh, nv) =
+        crate::engines::slide_studio_rs::reorder_slides_in_ir(&mut ir, from_h, from_v, to_h, to_v)?;
     let env = persist_ir_and_metadata(&state, &deck_id, &ir, payload)?;
     Ok(json!({ "ir": env.ir, "can_undo": env.can_undo, "can_redo": env.can_redo, "h": nh, "v": nv }))
 }
@@ -959,12 +1064,14 @@ pub async fn slide_ir_reorder_slides(
     to_h: usize,
     to_v: usize,
 ) -> Result<Value, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_reorder_slides_lan_core(&state, deck_id, from_h, from_v, to_h, to_v).await
+}
+
+pub(crate) async fn slide_ir_update_slide_meta_lan_core(state: &AppState, deck_id: String, h: usize, v: usize, patch: crate::engines::slide_studio_rs::SlideMetaPatch) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
     let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
     state.slide_undo.push_undo(&deck_id, ir.clone());
-    let (nh, nv) =
-        crate::engines::slide_studio_rs::reorder_slides_in_ir(&mut ir, from_h, from_v, to_h, to_v)?;
-    let env = persist_ir_and_metadata(&state, &deck_id, &ir, payload)?;
-    Ok(json!({ "ir": env.ir, "can_undo": env.can_undo, "can_redo": env.can_redo, "h": nh, "v": nv }))
+    crate::engines::slide_studio_rs::update_slide_meta_in_ir(&mut ir, h, v, patch)?;
+    persist_ir_and_metadata(&state, &deck_id, &ir, payload)
 }
 
 #[tauri::command]
@@ -975,10 +1082,21 @@ pub async fn slide_ir_update_slide_meta(
     v: usize,
     patch: crate::engines::slide_studio_rs::SlideMetaPatch,
 ) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
-    let (mut ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
-    state.slide_undo.push_undo(&deck_id, ir.clone());
-    crate::engines::slide_studio_rs::update_slide_meta_in_ir(&mut ir, h, v, patch)?;
-    persist_ir_and_metadata(&state, &deck_id, &ir, payload)
+    crate::commands::slideshow_cmd::slide_ir_update_slide_meta_lan_core(&state, deck_id, h, v, patch).await
+}
+
+pub(crate) async fn slide_ir_undo_lan_core(state: &AppState, deck_id: String) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    let (ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
+    if let Some(prev) = state.slide_undo.undo(&deck_id, ir.clone()) {
+        persist_ir_and_metadata(&state, &deck_id, &prev, payload)
+    } else {
+        let (can_undo, can_redo) = state.slide_undo.status(&deck_id);
+        Ok(crate::engines::slide_studio_rs::SlideIrEnvelope {
+            ir,
+            can_undo,
+            can_redo,
+        })
+    }
 }
 
 #[tauri::command]
@@ -986,9 +1104,13 @@ pub async fn slide_ir_undo(
     state: State<'_, AppState>,
     deck_id: String,
 ) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_undo_lan_core(&state, deck_id).await
+}
+
+pub(crate) async fn slide_ir_redo_lan_core(state: &AppState, deck_id: String) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
     let (ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
-    if let Some(prev) = state.slide_undo.undo(&deck_id, ir.clone()) {
-        persist_ir_and_metadata(&state, &deck_id, &prev, payload)
+    if let Some(next) = state.slide_undo.redo(&deck_id, ir.clone()) {
+        persist_ir_and_metadata(&state, &deck_id, &next, payload)
     } else {
         let (can_undo, can_redo) = state.slide_undo.status(&deck_id);
         Ok(crate::engines::slide_studio_rs::SlideIrEnvelope {
@@ -1004,17 +1126,16 @@ pub async fn slide_ir_redo(
     state: State<'_, AppState>,
     deck_id: String,
 ) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
-    let (ir, payload) = load_deck_ir_helper(&state, &deck_id)?;
-    if let Some(next) = state.slide_undo.redo(&deck_id, ir.clone()) {
-        persist_ir_and_metadata(&state, &deck_id, &next, payload)
-    } else {
-        let (can_undo, can_redo) = state.slide_undo.status(&deck_id);
-        Ok(crate::engines::slide_studio_rs::SlideIrEnvelope {
-            ir,
-            can_undo,
-            can_redo,
-        })
-    }
+    crate::commands::slideshow_cmd::slide_ir_redo_lan_core(&state, deck_id).await
+}
+
+pub(crate) async fn slide_ir_compute_auto_animate_lan_core(state: &AppState, deck_id: String, from_h: usize, from_v: usize, to_h: usize, to_v: usize) -> Result<Vec<crate::engines::slide_studio_rs::AutoAnimatePair>, AppError> {
+    let (ir, _) = load_deck_ir_helper(&state, &deck_id)?;
+    let from = crate::engines::slide_studio_rs::get_slide(&ir, from_h, from_v)?;
+    let to = crate::engines::slide_studio_rs::get_slide(&ir, to_h, to_v)?;
+    Ok(crate::engines::slide_studio_rs::compute_auto_animate_pairs(
+        from, to,
+    ))
 }
 
 #[tauri::command]
@@ -1026,20 +1147,10 @@ pub async fn slide_ir_compute_auto_animate(
     to_h: usize,
     to_v: usize,
 ) -> Result<Vec<crate::engines::slide_studio_rs::AutoAnimatePair>, AppError> {
-    let (ir, _) = load_deck_ir_helper(&state, &deck_id)?;
-    let from = crate::engines::slide_studio_rs::get_slide(&ir, from_h, from_v)?;
-    let to = crate::engines::slide_studio_rs::get_slide(&ir, to_h, to_v)?;
-    Ok(crate::engines::slide_studio_rs::compute_auto_animate_pairs(
-        from, to,
-    ))
+    crate::commands::slideshow_cmd::slide_ir_compute_auto_animate_lan_core(&state, deck_id, from_h, from_v, to_h, to_v).await
 }
 
-#[tauri::command]
-pub async fn slide_ir_compile_markdown(
-    state: State<'_, AppState>,
-    deck_id: String,
-    markdown: String,
-) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+pub(crate) async fn slide_ir_compile_markdown_lan_core(state: &AppState, deck_id: String, markdown: String) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
     let (cur, payload) = load_deck_ir_helper(&state, &deck_id)?;
     state.slide_undo.push_undo(&deck_id, cur.clone());
     let next = crate::engines::slide_studio_rs::compile_markdown_to_ir(
@@ -1051,12 +1162,20 @@ pub async fn slide_ir_compile_markdown(
 }
 
 #[tauri::command]
-pub async fn slide_ir_export_html(
+pub async fn slide_ir_compile_markdown(
     state: State<'_, AppState>,
+    deck_id: String,
+    markdown: String,
+) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_compile_markdown_lan_core(&state, deck_id, markdown).await
+}
+
+pub(crate) async fn slide_ir_export_html_lan_core(
+    state: &AppState,
     deck_id: String,
     dest_path: String,
 ) -> Result<Value, AppError> {
-    let (ir, _) = load_deck_ir_helper(&state, &deck_id)?;
+    let (ir, _) = load_deck_ir_helper(state, &deck_id)?;
     let bytes = crate::engines::slide_studio_rs::export_standalone_reveal_html(
         &state.vault_root,
         &deck_id,
@@ -1067,12 +1186,30 @@ pub async fn slide_ir_export_html(
 }
 
 #[tauri::command]
+pub async fn slide_ir_export_html(
+    state: State<'_, AppState>,
+    deck_id: String,
+    dest_path: String,
+) -> Result<Value, AppError> {
+    slide_ir_export_html_lan_core(&state, deck_id, dest_path).await
+}
+
+pub(crate) async fn slide_ir_read_media_data_url_lan_core(state: &AppState, deck_id: String, relpath: String) -> Result<String, AppError> {
+    crate::engines::slide_studio_rs::read_media_data_url(&state.vault_root, &deck_id, &relpath)
+}
+
+#[tauri::command]
 pub async fn slide_ir_read_media_data_url(
     state: State<'_, AppState>,
     deck_id: String,
     relpath: String,
 ) -> Result<String, AppError> {
-    crate::engines::slide_studio_rs::read_media_data_url(&state.vault_root, &deck_id, &relpath)
+    crate::commands::slideshow_cmd::slide_ir_read_media_data_url_lan_core(&state, deck_id, relpath).await
+}
+
+pub(crate) async fn slide_ir_save_media_lan_core(state: &AppState, deck_id: String, filename: String, base64_data: String) -> Result<String, AppError> {
+    let bytes = crate::engines::slide_studio_rs::base64_decode(&base64_data)?;
+    crate::engines::slide_studio_rs::save_media_bytes(&state.vault_root, &deck_id, &filename, &bytes)
 }
 
 #[tauri::command]
@@ -1082,18 +1219,10 @@ pub async fn slide_ir_save_media(
     filename: String,
     base64_data: String,
 ) -> Result<String, AppError> {
-    let bytes = crate::engines::slide_studio_rs::base64_decode(&base64_data)?;
-    crate::engines::slide_studio_rs::save_media_bytes(&state.vault_root, &deck_id, &filename, &bytes)
+    crate::commands::slideshow_cmd::slide_ir_save_media_lan_core(&state, deck_id, filename, base64_data).await
 }
 
-#[tauri::command]
-pub async fn slide_ir_clone_slides(
-    state: State<'_, AppState>,
-    target_deck_id: String,
-    source_deck_id: String,
-    slide_indices: Vec<usize>,
-    keep_source_theme: Option<bool>,
-) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+pub(crate) async fn slide_ir_clone_slides_lan_core(state: &AppState, target_deck_id: String, source_deck_id: String, slide_indices: Vec<usize>, keep_source_theme: Option<bool>) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
     let (source_ir, _) = load_deck_ir_helper(&state, &source_deck_id)?;
     let (mut target_ir, target_payload) = load_deck_ir_helper(&state, &target_deck_id)?;
     state.slide_undo.push_undo(&target_deck_id, target_ir.clone());
@@ -1109,4 +1238,15 @@ pub async fn slide_ir_clone_slides(
         &slide_indices,
     )?;
     persist_ir_and_metadata(&state, &target_deck_id, &target_ir, target_payload)
+}
+
+#[tauri::command]
+pub async fn slide_ir_clone_slides(
+    state: State<'_, AppState>,
+    target_deck_id: String,
+    source_deck_id: String,
+    slide_indices: Vec<usize>,
+    keep_source_theme: Option<bool>,
+) -> Result<crate::engines::slide_studio_rs::SlideIrEnvelope, AppError> {
+    crate::commands::slideshow_cmd::slide_ir_clone_slides_lan_core(&state, target_deck_id, source_deck_id, slide_indices, keep_source_theme).await
 }

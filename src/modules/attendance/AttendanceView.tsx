@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Plus, ClipboardCheck, Users, BarChart3, IdCard, Settings2, ChevronDown, Check } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
+import { useAppStore } from "@/store/appStore";
+import { filterClassesForSession, hasPermission, isCoordinatorRole } from "@/lib/rbac";
 import { tauriApi } from "@/lib/tauriApi";
 import { getLocalIsoDate } from "@/utils/localDate";
 import type {
@@ -23,6 +25,12 @@ import { AttendancePolicyRosterTab } from "./AttendancePolicyRosterTab";
 type AttendanceTab = "rollcall" | "faculty" | "summary" | "student" | "policy";
 
 export const AttendanceView: React.FC = () => {
+  const { activeSession } = useAppStore();
+  const canManageClasses = hasPermission(activeSession, "manage_classes");
+  const canManageFaculty = hasPermission(activeSession, "manage_faculty_attendance");
+  const canManagePolicy = hasPermission(activeSession, "manage_attendance_policy");
+  const canDeleteRecord = hasPermission(activeSession, "delete_attendance_record");
+  const showAdminBanner = isCoordinatorRole(activeSession);
   const [tab, setTab] = useState<AttendanceTab>("rollcall");
   const [classes, setClasses] = useState<JsonDocument<CourseClassPayload>[]>([]);
   const [selectedClass, setSelectedClass] = useState("");
@@ -97,13 +105,14 @@ export const AttendanceView: React.FC = () => {
   );
 
   useEffect(() => {
-    tauriApi.listClasses().then((clsList) => {
+    tauriApi.listClasses().then((rawList) => {
+      const clsList = filterClassesForSession(rawList, activeSession);
       setClasses(clsList);
       if (clsList.length > 0 && !clsList.some((c) => c.id === selectedClass)) {
         setSelectedClass(clsList[0].id);
       }
     });
-  }, [selectedClass]);
+  }, [selectedClass, activeSession]);
 
   useEffect(() => {
     hydrateOverviewAndPolicy().then((pol) => hydrateClassData(selectedClass, pol.min_required_pct));
@@ -137,7 +146,8 @@ export const AttendanceView: React.FC = () => {
         date,
         sessionSlot,
         sourceType: photoPreview ? "photo_ocr" : "manual",
-        takenByTeacherId: "tch_001",
+        takenByTeacherId:
+          activeSession?.linked_teacher_id ?? activeSession?.profile_id ?? "system",
         entries,
       });
       await hydrateOverviewAndPolicy();
@@ -150,6 +160,7 @@ export const AttendanceView: React.FC = () => {
   };
 
   const handleDeleteRecord = async (id: string) => {
+    if (!canDeleteRecord) return;
     await tauriApi.deleteRecord("attendance_records", id);
     await hydrateOverviewAndPolicy();
     await hydrateClassData(selectedClass);
@@ -157,10 +168,14 @@ export const AttendanceView: React.FC = () => {
 
   const TABS: { id: AttendanceTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: "rollcall", label: "Daily Roll Call", icon: ClipboardCheck },
-    { id: "faculty", label: "Faculty Register", icon: Users },
+    ...(canManageFaculty
+      ? [{ id: "faculty" as const, label: "Faculty Register", icon: Users }]
+      : []),
     { id: "summary", label: "Summary & Analytics", icon: BarChart3 },
     { id: "student", label: "Student Report Card", icon: IdCard },
-    { id: "policy", label: "Policies & Roster", icon: Settings2 },
+    ...(canManagePolicy
+      ? [{ id: "policy" as const, label: "Policies & Roster", icon: Settings2 }]
+      : []),
   ];
 
   return (
@@ -237,14 +252,16 @@ export const AttendanceView: React.FC = () => {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowAddClass((v) => !v)}
-              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Add Class</span>
-            </button>
+            {canManageClasses && (
+              <button
+                type="button"
+                onClick={() => setShowAddClass((v) => !v)}
+                className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Add Class</span>
+              </button>
+            )}
 
             <input
               type="date"
@@ -267,7 +284,7 @@ export const AttendanceView: React.FC = () => {
       </div>
 
       {/* Principal / Admin KPI Banner */}
-      {overview && (
+      {showAdminBanner && overview && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <SurfaceCard className="p-3">
             <div className="text-[11px] text-[var(--text-muted)]">Classes Marked Today</div>
@@ -299,7 +316,7 @@ export const AttendanceView: React.FC = () => {
       {showAddClass && (
         <SurfaceCard className="p-4">
           <form onSubmit={handleCreateClass} className="flex flex-wrap items-end gap-3 text-xs">
-            <label className="min-w-[180px] flex-1 space-y-1">
+            <label className="w-full flex-1 space-y-1 sm:w-auto sm:min-w-[180px]">
               <span className="text-[var(--text-secondary)]">Class Name</span>
               <input
                 value={newClassName}

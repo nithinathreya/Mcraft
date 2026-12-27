@@ -118,12 +118,7 @@ pub async fn list_note_workspaces(
     })
 }
 
-#[tauri::command]
-pub async fn create_note_workspace(
-    state: State<'_, AppState>,
-    name: String,
-    template: String,
-) -> Result<NoteWorkspaceRecord, AppError> {
+pub(crate) async fn create_note_workspace_lan_core(state: &AppState, name: String, template: String) -> Result<NoteWorkspaceRecord, AppError> {
     let ws_id = format!("ws_{}", Uuid::new_v4().simple());
     let tpl = template.to_ascii_lowercase();
     let payload = NoteWorkspacePayload {
@@ -166,6 +161,15 @@ pub async fn create_note_workspace(
             updated_at: doc.updated_at,
         })
     })
+}
+
+#[tauri::command]
+pub async fn create_note_workspace(
+    state: State<'_, AppState>,
+    name: String,
+    template: String,
+) -> Result<NoteWorkspaceRecord, AppError> {
+    crate::commands::prepare_notes_studio_cmd::create_note_workspace_lan_core(&state, name, template).await
 }
 
 #[tauri::command]
@@ -251,12 +255,7 @@ pub async fn list_note_filters(
     })
 }
 
-#[tauri::command]
-pub async fn upsert_note_filter(
-    state: State<'_, AppState>,
-    id: Option<String>,
-    payload: NoteFilterPayload,
-) -> Result<NoteFilterRecord, AppError> {
+pub(crate) async fn upsert_note_filter_lan_core(state: &AppState, id: Option<String>, payload: NoteFilterPayload) -> Result<NoteFilterRecord, AppError> {
     let fid = id
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("flt_{}", Uuid::new_v4().simple()));
@@ -274,26 +273,34 @@ pub async fn upsert_note_filter(
 }
 
 #[tauri::command]
-pub async fn delete_note_filter(
+pub async fn upsert_note_filter(
     state: State<'_, AppState>,
-    filter_id: String,
-) -> Result<(), AppError> {
+    id: Option<String>,
+    payload: NoteFilterPayload,
+) -> Result<NoteFilterRecord, AppError> {
+    crate::commands::prepare_notes_studio_cmd::upsert_note_filter_lan_core(&state, id, payload).await
+}
+
+pub(crate) async fn delete_note_filter_lan_core(state: &AppState, filter_id: String) -> Result<(), AppError> {
     state.with_pool(|pool| {
         let _ = delete_by_id(pool, Table::NoteFilters, &filter_id)?;
         Ok(())
     })
 }
 
+#[tauri::command]
+pub async fn delete_note_filter(
+    state: State<'_, AppState>,
+    filter_id: String,
+) -> Result<(), AppError> {
+    crate::commands::prepare_notes_studio_cmd::delete_note_filter_lan_core(&state, filter_id).await
+}
+
 // ============================================================================
 // Note Meta Patch, Lifecycle, Snapshots & Backlinks
 // ============================================================================
 
-#[tauri::command]
-pub async fn update_prepared_note_meta(
-    state: State<'_, AppState>,
-    note_id: String,
-    patch: NoteMetaPatch,
-) -> Result<PreparedNoteRecord, AppError> {
+pub(crate) async fn update_prepared_note_meta_lan_core(state: &AppState, note_id: String, patch: NoteMetaPatch) -> Result<PreparedNoteRecord, AppError> {
     state.with_pool(|pool| {
         let mut doc: JsonDocument<PreparedNotePayload> =
             get_json(pool, Table::PreparedNotes, &note_id)?
@@ -349,10 +356,15 @@ pub async fn update_prepared_note_meta(
 }
 
 #[tauri::command]
-pub async fn duplicate_prepared_note(
+pub async fn update_prepared_note_meta(
     state: State<'_, AppState>,
     note_id: String,
+    patch: NoteMetaPatch,
 ) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_studio_cmd::update_prepared_note_meta_lan_core(&state, note_id, patch).await
+}
+
+pub(crate) async fn duplicate_prepared_note_lan_core(state: &AppState, note_id: String) -> Result<PreparedNoteRecord, AppError> {
     let orig: JsonDocument<PreparedNotePayload> = state.with_pool(|pool| {
         get_json(pool, Table::PreparedNotes, &note_id)?
             .ok_or_else(|| AppError::NotFound("Prepared note not found".into()))
@@ -381,11 +393,14 @@ pub async fn duplicate_prepared_note(
 }
 
 #[tauri::command]
-pub async fn glue_prepared_notes(
+pub async fn duplicate_prepared_note(
     state: State<'_, AppState>,
-    primary_note_id: String,
-    secondary_note_id: String,
+    note_id: String,
 ) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_studio_cmd::duplicate_prepared_note_lan_core(&state, note_id).await
+}
+
+pub(crate) async fn glue_prepared_notes_lan_core(state: &AppState, primary_note_id: String, secondary_note_id: String) -> Result<PreparedNoteRecord, AppError> {
     if primary_note_id == secondary_note_id {
         return Err(AppError::Validation("Cannot glue a note to itself".into()));
     }
@@ -424,12 +439,15 @@ pub async fn glue_prepared_notes(
 }
 
 #[tauri::command]
-pub async fn create_note_snapshot(
+pub async fn glue_prepared_notes(
     state: State<'_, AppState>,
-    note_id: String,
-    label: String,
-    content: String,
-) -> Result<NoteSnapshot, AppError> {
+    primary_note_id: String,
+    secondary_note_id: String,
+) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_studio_cmd::glue_prepared_notes_lan_core(&state, primary_note_id, secondary_note_id).await
+}
+
+pub(crate) async fn create_note_snapshot_lan_core(state: &AppState, note_id: String, label: String, content: String) -> Result<NoteSnapshot, AppError> {
     let snap = NoteSnapshot {
         id: format!("snap_{}", Uuid::new_v4().simple()),
         label: if label.trim().is_empty() {
@@ -453,11 +471,16 @@ pub async fn create_note_snapshot(
 }
 
 #[tauri::command]
-pub async fn restore_note_snapshot(
+pub async fn create_note_snapshot(
     state: State<'_, AppState>,
     note_id: String,
-    snapshot_id: String,
-) -> Result<PreparedNoteRecord, AppError> {
+    label: String,
+    content: String,
+) -> Result<NoteSnapshot, AppError> {
+    crate::commands::prepare_notes_studio_cmd::create_note_snapshot_lan_core(&state, note_id, label, content).await
+}
+
+pub(crate) async fn restore_note_snapshot_lan_core(state: &AppState, note_id: String, snapshot_id: String) -> Result<PreparedNoteRecord, AppError> {
     let (mut payload, content) = state.with_pool(|pool| {
         let doc: JsonDocument<PreparedNotePayload> =
             get_json(pool, Table::PreparedNotes, &note_id)?
@@ -481,10 +504,15 @@ pub async fn restore_note_snapshot(
 }
 
 #[tauri::command]
-pub async fn list_note_backlinks(
+pub async fn restore_note_snapshot(
     state: State<'_, AppState>,
     note_id: String,
-) -> Result<Vec<BacklinkHit>, AppError> {
+    snapshot_id: String,
+) -> Result<PreparedNoteRecord, AppError> {
+    crate::commands::prepare_notes_studio_cmd::restore_note_snapshot_lan_core(&state, note_id, snapshot_id).await
+}
+
+pub(crate) async fn list_note_backlinks_lan_core(state: &AppState, note_id: String) -> Result<Vec<BacklinkHit>, AppError> {
     let (target_title, others) = state.with_pool(|pool| {
         let target: JsonDocument<PreparedNotePayload> =
             get_json(pool, Table::PreparedNotes, &note_id)?
@@ -522,17 +550,19 @@ pub async fn list_note_backlinks(
     Ok(hits)
 }
 
+#[tauri::command]
+pub async fn list_note_backlinks(
+    state: State<'_, AppState>,
+    note_id: String,
+) -> Result<Vec<BacklinkHit>, AppError> {
+    crate::commands::prepare_notes_studio_cmd::list_note_backlinks_lan_core(&state, note_id).await
+}
+
 // ============================================================================
 // Proofing, Stats & Daily Writing History
 // ============================================================================
 
-#[tauri::command]
-pub async fn analyze_note_writing(
-    state: State<'_, AppState>,
-    text: String,
-    language_code: String,
-    include_deep_grammar: bool,
-) -> Result<NoteWritingAnalysis, AppError> {
+pub(crate) async fn analyze_note_writing_lan_core(state: &AppState, text: String, language_code: String, include_deep_grammar: bool) -> Result<NoteWritingAnalysis, AppError> {
     let pool_opt = state.pool.lock().ok().and_then(|g| g.clone());
     tokio::task::spawn_blocking(move || {
         crate::engines::notes_proofing::proof_note_text_with_pool(
@@ -547,23 +577,37 @@ pub async fn analyze_note_writing(
 }
 
 #[tauri::command]
-pub async fn apply_note_proofing_fix(
+pub async fn analyze_note_writing(
+    state: State<'_, AppState>,
     text: String,
-    issue: ProofingIssue,
-) -> Result<String, AppError> {
+    language_code: String,
+    include_deep_grammar: bool,
+) -> Result<NoteWritingAnalysis, AppError> {
+    crate::commands::prepare_notes_studio_cmd::analyze_note_writing_lan_core(&state, text, language_code, include_deep_grammar).await
+}
+
+pub(crate) async fn apply_note_proofing_fix_lan_core(text: String, issue: ProofingIssue) -> Result<String, AppError> {
     Ok(apply_proofing_fix(&text, &issue))
 }
 
 #[tauri::command]
-pub async fn apply_note_writing_transform(text: String, kind: String) -> Result<String, AppError> {
+pub async fn apply_note_proofing_fix(
+    text: String,
+    issue: ProofingIssue,
+) -> Result<String, AppError> {
+    crate::commands::prepare_notes_studio_cmd::apply_note_proofing_fix_lan_core(text, issue).await
+}
+
+pub(crate) async fn apply_note_writing_transform_lan_core(text: String, kind: String) -> Result<String, AppError> {
     Ok(apply_writing_transform(&text, &kind))
 }
 
 #[tauri::command]
-pub async fn list_note_writing_history(
-    state: State<'_, AppState>,
-    days: Option<usize>,
-) -> Result<Vec<DailyWritingEntry>, AppError> {
+pub async fn apply_note_writing_transform(text: String, kind: String) -> Result<String, AppError> {
+    crate::commands::prepare_notes_studio_cmd::apply_note_writing_transform_lan_core(text, kind).await
+}
+
+pub(crate) async fn list_note_writing_history_lan_core(state: &AppState, days: Option<usize>) -> Result<Vec<DailyWritingEntry>, AppError> {
     let cap = days.unwrap_or(7).clamp(1, 90);
     state.with_pool(|pool| {
         let mut docs: Vec<JsonDocument<DailyWritingEntry>> =
@@ -575,12 +619,14 @@ pub async fn list_note_writing_history(
 }
 
 #[tauri::command]
-pub async fn record_note_writing_progress(
+pub async fn list_note_writing_history(
     state: State<'_, AppState>,
-    words_delta: u32,
-    total_words: u32,
-    sprint_minutes: u32,
-) -> Result<DailyWritingEntry, AppError> {
+    days: Option<usize>,
+) -> Result<Vec<DailyWritingEntry>, AppError> {
+    crate::commands::prepare_notes_studio_cmd::list_note_writing_history_lan_core(&state, days).await
+}
+
+pub(crate) async fn record_note_writing_progress_lan_core(state: &AppState, words_delta: u32, total_words: u32, sprint_minutes: u32) -> Result<DailyWritingEntry, AppError> {
     let today = Utc::now().format("%Y-%m-%d").to_string();
     state.with_pool(|pool| {
         let existing =
@@ -605,18 +651,39 @@ pub async fn record_note_writing_progress(
     })
 }
 
+#[tauri::command]
+pub async fn record_note_writing_progress(
+    state: State<'_, AppState>,
+    words_delta: u32,
+    total_words: u32,
+    sprint_minutes: u32,
+) -> Result<DailyWritingEntry, AppError> {
+    crate::commands::prepare_notes_studio_cmd::record_note_writing_progress_lan_core(&state, words_delta, total_words, sprint_minutes).await
+}
+
 // ============================================================================
 // Visual Curriculum Planner CRUD
 // ============================================================================
+
+pub(crate) async fn get_note_planner_lan_core(state: &AppState, workspace_id: String) -> Result<NotePlannerPayload, AppError> {
+    state.with_pool(|pool| {
+        let doc = get_json::<NotePlannerPayload>(pool, Table::NotePlanners, &workspace_id)?;
+        Ok(doc.map(|d| d.payload).unwrap_or_default())
+    })
+}
 
 #[tauri::command]
 pub async fn get_note_planner(
     state: State<'_, AppState>,
     workspace_id: String,
 ) -> Result<NotePlannerPayload, AppError> {
+    crate::commands::prepare_notes_studio_cmd::get_note_planner_lan_core(&state, workspace_id).await
+}
+
+pub(crate) async fn save_note_planner_lan_core(state: &AppState, workspace_id: String, payload: NotePlannerPayload) -> Result<NotePlannerPayload, AppError> {
     state.with_pool(|pool| {
-        let doc = get_json::<NotePlannerPayload>(pool, Table::NotePlanners, &workspace_id)?;
-        Ok(doc.map(|d| d.payload).unwrap_or_default())
+        upsert_json(pool, Table::NotePlanners, &workspace_id, 1, &payload)?;
+        Ok(payload)
     })
 }
 
@@ -626,10 +693,7 @@ pub async fn save_note_planner(
     workspace_id: String,
     payload: NotePlannerPayload,
 ) -> Result<NotePlannerPayload, AppError> {
-    state.with_pool(|pool| {
-        upsert_json(pool, Table::NotePlanners, &workspace_id, 1, &payload)?;
-        Ok(payload)
-    })
+    crate::commands::prepare_notes_studio_cmd::save_note_planner_lan_core(&state, workspace_id, payload).await
 }
 
 // ============================================================================
