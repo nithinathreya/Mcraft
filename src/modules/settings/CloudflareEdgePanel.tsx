@@ -6,6 +6,8 @@ import {
   ChevronUp,
   Cloud,
   Copy,
+  Eye,
+  EyeOff,
   FolderSync,
   KeyRound,
   Loader2,
@@ -13,11 +15,12 @@ import {
   RefreshCw,
   ShieldCheck,
   Trash2,
+  Users,
   AlertCircle,
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { buildQrSvgPath, generateQrMatrix } from "@/lib/localQrSvg";
-import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
+import { formatIpcError, isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import type {
   CfDeployProgress,
   CfHealthReport,
@@ -60,6 +63,8 @@ export const CloudflareEdgePanel: React.FC = () => {
   const [testingHealth, setTestingHealth] = useState(false);
   const [publishingIcs, setPublishingIcs] = useState(false);
   const [showJoinQr, setShowJoinQr] = useState(false);
+  const [syncSecret, setSyncSecret] = useState<string | null>(null);
+  const [showSyncSecret, setShowSyncSecret] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -84,6 +89,14 @@ export const CloudflareEdgePanel: React.FC = () => {
         setAccountId(cf.config.account_id);
         setRegionHint(cf.config.region_hint || "apac");
         setWorkerPrefix(cf.config.worker_name.replace(/-edge$/, ""));
+        try {
+          const wsInfo = await tauriApi.cfGetWsConnectInfo();
+          setSyncSecret(wsInfo.sync_secret || null);
+        } catch {
+          setSyncSecret(null);
+        }
+      } else {
+        setSyncSecret(null);
       }
       setBridgeStatus(bridge);
       if (bridge.config) {
@@ -92,7 +105,7 @@ export const CloudflareEdgePanel: React.FC = () => {
       }
       setDetectedFolders(folders);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatIpcError(err));
     }
   }, [isLocalHost]);
 
@@ -162,9 +175,15 @@ export const CloudflareEdgePanel: React.FC = () => {
       });
       setEdgeStatus(updated);
       setApiToken(""); // Never keep raw token in React state after saving to Keychain
+      try {
+        const wsInfo = await tauriApi.cfGetWsConnectInfo();
+        setSyncSecret(wsInfo.sync_secret || null);
+      } catch {
+        setSyncSecret(null);
+      }
       flashNotice("Cloudflare Worker & D1 database deployed cleanly.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatIpcError(err));
     } finally {
       setDeploying(false);
     }
@@ -182,7 +201,7 @@ export const CloudflareEdgePanel: React.FC = () => {
         setErrorMsg(rep.error || "Edge health check failed.");
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatIpcError(err));
     } finally {
       setTestingHealth(false);
     }
@@ -196,7 +215,7 @@ export const CloudflareEdgePanel: React.FC = () => {
       await refresh();
       flashNotice(`Published non-PII Academic Calendar feed: ${feedUrl}`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatIpcError(err));
     } finally {
       setPublishingIcs(false);
     }
@@ -209,9 +228,11 @@ export const CloudflareEdgePanel: React.FC = () => {
       setHealth(null);
       setProgress(null);
       setApiToken("");
+      setSyncSecret(null);
+      setShowSyncSecret(false);
       flashNotice("Disconnected Cloudflare Edge and wiped Keychain secrets.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatIpcError(err));
     }
   };
 
@@ -242,17 +263,17 @@ export const CloudflareEdgePanel: React.FC = () => {
       setCustomFolder(target);
       flashNotice("Cloud-Folder Bridge connected and watching subfolders.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatIpcError(err));
     } finally {
       setSavingBridge(false);
     }
   };
 
   const joinQr = useMemo(() => {
-    const url = edgeStatus?.ics_feed_url || edgeStatus?.config?.worker_url || "";
+    const url = edgeStatus?.ics_feed_url || "";
     if (!url || !showJoinQr) return null;
     try {
-      const matrix = generateQrMatrix(url.slice(0, 114));
+      const matrix = generateQrMatrix(url);
       return { size: matrix.length, path: buildQrSvgPath(matrix) };
     } catch {
       return null;
@@ -400,9 +421,9 @@ export const CloudflareEdgePanel: React.FC = () => {
 
         {showTokenGuide && (
           <ol className="list-decimal space-y-1 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-7 pr-3 text-[11px] text-[var(--text-secondary)]">
-            <li>Open <strong>Cloudflare Dashboard → My Profile → API Tokens → Create Custom Token</strong>.</li>
-            <li>Grant <strong>Account → Workers Scripts → Edit</strong> and <strong>Account → D1 → Edit</strong>.</li>
-            <li>Restrict to your school&apos;s Account ID and paste the token above — MCraft stores it only in your OS Keychain.</li>
+            <li>Open <strong>Cloudflare Dashboard → My Profile → API Tokens → Create Custom Token</strong> (or <strong>Manage Account → Account API Tokens</strong>; both User tokens and <code className="font-mono">cfat_…</code> Account tokens work).</li>
+            <li>Grant <strong>Account → Workers Scripts → Edit</strong> (for <strong>All Workers</strong>, not a single existing Worker) and <strong>Account → D1 → Edit</strong>.</li>
+            <li>Copy the <strong>secret API Token value</strong> shown once after creation (not the Token ID or Global API Key) and paste it above — MCraft stores it securely only after verification succeeds.</li>
           </ol>
         )}
 
@@ -486,30 +507,110 @@ export const CloudflareEdgePanel: React.FC = () => {
         </div>
 
         {isConnected && edgeStatus?.config && (
-          <div className="space-y-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-[11px]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[var(--text-secondary)]">
-                Worker Endpoint:{" "}
-                <code className="font-mono text-[var(--text-primary)]">{edgeStatus.config.worker_url}</code>
-              </span>
-              <button
-                type="button"
-                onClick={() => copyText("worker", edgeStatus.config!.worker_url)}
-                className="inline-flex items-center gap-1 text-[var(--accent-primary)] hover:underline"
-              >
-                <Copy className="h-3 w-3" />
-                {copiedKey === "worker" ? "Copied" : "Copy"}
-              </button>
+          <div className="space-y-3 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-[11px]">
+            {/* Share With Teachers: Sync URL + Sync Key */}
+            <div className="space-y-2 rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/25 bg-[var(--bg-surface)] p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                  <Users className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                  Teacher Join Details (Sync URL &amp; Sync Key)
+                </div>
+                {syncSecret && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText(
+                        "invite_bundle",
+                        `School Worker URL: ${edgeStatus.config!.worker_url}\nSync Key: ${syncSecret}`
+                      )
+                    }
+                    className="inline-flex h-6 items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-2 text-[10px] font-medium text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)]"
+                  >
+                    <Copy className="h-2.5 w-2.5" />
+                    {copiedKey === "invite_bundle" ? "Copied Both!" : "Copy Both for Teacher"}
+                  </button>
+                )}
+              </div>
+              <p className="text-[10px] text-[var(--text-secondary)]">
+                Share these with teachers so they can connect in <strong>Teacher-Only Setup → Join School Edge</strong> without needing your Cloudflare Account ID or API token.
+              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[9px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Sync URL (Worker Endpoint)
+                  </div>
+                  <code className="block truncate font-mono text-[11px] text-[var(--text-primary)]">
+                    {edgeStatus.config.worker_url}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText("worker", edgeStatus.config!.worker_url)}
+                  className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                >
+                  <Copy className="h-3 w-3" />
+                  {copiedKey === "worker" ? "Copied" : "Copy"}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[9px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Sync Key (School Sync Secret)
+                  </div>
+                  {syncSecret ? (
+                    <code className="block break-all font-mono text-[11px] text-[var(--text-primary)]">
+                      {showSyncSecret
+                        ? syncSecret
+                        : `${"•".repeat(20)}${syncSecret.slice(-6)}`}
+                    </code>
+                  ) : (
+                    <span className="text-[10px] text-[var(--status-warning)]">
+                      Sync Key missing from OS Keychain — re-deploy to regenerate.
+                    </span>
+                  )}
+                </div>
+                {syncSecret && (
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowSyncSecret((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      {showSyncSecret ? (
+                        <>
+                          <EyeOff className="h-3 w-3" /> Hide
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="h-3 w-3" /> Show
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyText("sync_secret", syncSecret)}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                    >
+                      <Copy className="h-3 w-3" />
+                      {copiedKey === "sync_secret" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="text-[var(--text-secondary)]">
-              D1 Database ID:{" "}
-              <code className="font-mono text-[var(--text-primary)]">{edgeStatus.config.d1_database_id}</code>
-              {health && (
-                <span className="ml-2 text-[var(--status-success)]">
-                  · {health.latency_ms}ms
-                </span>
-              )}
-            </div>
+            {edgeStatus.config.d1_database_id && (
+              <div className="text-[var(--text-secondary)]">
+                D1 Database ID:{" "}
+                <code className="font-mono text-[var(--text-primary)]">{edgeStatus.config.d1_database_id}</code>
+                {health && (
+                  <span className="ml-2 text-[var(--status-success)]">
+                    · {health.latency_ms}ms
+                  </span>
+                )}
+              </div>
+            )}
             {edgeStatus.ics_feed_url && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="truncate text-[var(--text-secondary)]">
@@ -526,15 +627,24 @@ export const CloudflareEdgePanel: React.FC = () => {
                 </button>
               </div>
             )}
-            {joinQr && (
+            {showJoinQr && (
               <div className="flex items-center gap-3 pt-2">
-                <svg
-                  viewBox={`0 0 ${joinQr.size} ${joinQr.size}`}
-                  className="h-28 w-28 rounded border border-[var(--border-subtle)] bg-white p-1"
-                  aria-label="Edge Subscription QR Code"
-                >
-                  <path d={joinQr.path} fill="#121514" />
-                </svg>
+                {joinQr ? (
+                  <svg
+                    viewBox={`-4 -4 ${joinQr.size + 8} ${joinQr.size + 8}`}
+                    className="h-40 w-40 shrink-0 rounded border border-[var(--border-subtle)] bg-white"
+                    shapeRendering="crispEdges"
+                    aria-label="Edge Subscription QR Code"
+                  >
+                    <path d={joinQr.path} fill="#121514" />
+                  </svg>
+                ) : (
+                  <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-center text-[11px] text-[var(--text-secondary)]">
+                    {edgeStatus?.ics_feed_url
+                      ? "Calendar URL is too long for a QR code — copy the link above instead."
+                      : "Click Publish Live .ics Feed first to generate a calendar QR code."}
+                  </div>
+                )}
                 <p className="max-w-xs text-[11px] text-[var(--text-secondary)]">
                   Scan on a staff phone or tablet to subscribe to the live published school calendar without storing any student PII.
                 </p>

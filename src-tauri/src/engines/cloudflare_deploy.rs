@@ -221,13 +221,16 @@ pub fn load_edge_config(state: &AppState) -> Option<CloudflareEdgeConfig> {
 
 pub fn get_edge_status_sync(state: &AppState) -> CloudflareEdgeStatus {
     let config = load_edge_config(state);
-    let ics_feed_url = config.as_ref().map(|c| {
-        format!(
-            "{}/api/edge/calendar.ics?token={}",
-            c.worker_url.trim_end_matches('/'),
-            c.ics_feed_token
-        )
-    });
+    let ics_feed_url = config
+        .as_ref()
+        .filter(|c| !c.ics_feed_token.trim().is_empty())
+        .map(|c| {
+            format!(
+                "{}/api/edge/calendar.ics?token={}",
+                c.worker_url.trim_end_matches('/'),
+                c.ics_feed_token
+            )
+        });
     CloudflareEdgeStatus {
         configured: config.is_some(),
         has_api_token: read_keychain_secret(CF_KEYRING_TOKEN_USER).is_some(),
@@ -238,17 +241,19 @@ pub fn get_edge_status_sync(state: &AppState) -> CloudflareEdgeStatus {
 }
 
 /// Builds an RFC 7578 `multipart/form-data` payload for Cloudflare Workers ES-Module upload
-/// with D1 binding `DB`, Durable Object `CHAT_ROOM` (`SchoolRoomDO`), `new_sqlite_classes`
-/// migration, and secret bindings.
+/// with D1 binding `DB`, Durable Object `CHAT_ROOM` (`SchoolRoomDO`), optional initial
+/// `new_sqlite_classes` migration (only on first deploy — Cloudflare rejects duplicate `v1`
+/// migration tags with HTTP 412 / code 10079 on re-deploy), and secret bindings.
 pub fn build_multipart_worker_payload(
     d1_database_id: &str,
     school_sync_secret: &str,
     ics_feed_token: &str,
     region_hint: &str,
     worker_source: &str,
+    include_do_migration: bool,
 ) -> (String, Vec<u8>) {
     let boundary = format!("----MCraftCfBoundary{}", Uuid::new_v4().simple());
-    let metadata = json!({
+    let mut metadata = json!({
         "main_module": "worker.mjs",
         "compatibility_date": "2026-01-01",
         "bindings": [
@@ -277,12 +282,14 @@ pub fn build_multipart_worker_payload(
                 "name": "ICS_FEED_TOKEN",
                 "text": ics_feed_token
             }
-        ],
-        "migrations": {
+        ]
+    });
+    if include_do_migration {
+        metadata["migrations"] = json!({
             "new_tag": "v1",
             "new_sqlite_classes": ["SchoolRoomDO"]
-        }
-    });
+        });
+    }
 
     let mut body = Vec::with_capacity(worker_source.len() + 1024);
     let meta_json = serde_json::to_string(&metadata).unwrap_or_default();
@@ -316,15 +323,118 @@ async fn cf_parse_response(resp: reqwest::Response, label: &str) -> Result<Value
             .and_then(|e| e.as_array())
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|e| e.get("message").and_then(|m| m.as_str()))
+                    .filter_map(|e| {
+                        let msg = e.get("message").and_then(|m| m.as_str())?;
+                        if let Some(code) = e.get("code").and_then(|c| c.as_i64()) {
+                            Some(format!("{msg} (code {code})"))
+                        } else {
+                            Some(msg.to_string())
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join("; ")
             })
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("HTTP {status}"));
-        return Err(AppError::Network(format!("Cloudflare {label} failed: {errs}")));
+            .unwrap_or_else(|| {
+                let snippet = text.trim();
+                if snippet.is_empty() {
+                    format!("HTTP {status}")
+                } else {
+                    let short: String = snippet.chars().take(200).collect();
+                    format!("HTTP {status}: {short}")
+                }
+            });
+        let mut msg = format!("Cloudflare {label} failed: {errs}");
+        if (status.as_u16() == 403
+            || errs.to_ascii_lowercase().contains("no access to the specified resource"))
+            && (label == "Worker upload" || label == "Worker route enable")
+        {
+            msg.push_str(
+                " — Ensure your API token grants Account → Workers Scripts → Edit for your account (not Read-only or scoped to a single Worker).",
+            );
+        }
+        return Err(AppError::Network(msg));
     }
     Ok(parsed)
+}
+
+pub fn normalize_cf_token(raw: &str) -> String {
+    fn strip_quotes(input: &str) -> &str {
+        let t = input.trim();
+        if t.len() >= 2
+            && ((t.starts_with('"') && t.ends_with('"'))
+                || (t.starts_with('\'') && t.ends_with('\'')))
+        {
+            t[1..t.len() - 1].trim()
+        } else {
+            t
+        }
+    }
+    let mut s = strip_quotes(raw);
+    if s.len() > 7 && s[..7].eq_ignore_ascii_case("bearer ") {
+        s = strip_quotes(&s[7..]);
+    }
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Verifies a Cloudflare API token against the right endpoint:
+/// - Account-owned tokens (`cfat_...`) use `GET /accounts/{acct}/tokens/verify`
+/// - User-owned tokens use `GET /user/tokens/verify`
+/// Falls back to the opposite endpoint when the first returns HTTP 401 / code 1000.
+/// Returns `Ok(true)` if either verify endpoint confirmed the token, or `Ok(false)` if
+/// both returned `401`/`code 1000` (so the caller can still probe `/workers/subdomain`
+/// directly, which is the authoritative check on this exact Account ID).
+async fn verify_cf_api_token(
+    client: &Client,
+    base: &str,
+    acct: &str,
+    token: &str,
+) -> Result<bool, AppError> {
+    let user_url = format!("{base}/user/tokens/verify");
+    let acct_url = format!("{base}/accounts/{acct}/tokens/verify");
+    let (primary_url, primary_label, fallback_url, fallback_label) = if token.starts_with("cfat_") {
+        (
+            acct_url,
+            "account token verify",
+            user_url,
+            "user token verify",
+        )
+    } else {
+        (
+            user_url,
+            "user token verify",
+            acct_url,
+            "account token verify",
+        )
+    };
+
+    let primary_resp = client
+        .get(&primary_url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| AppError::Network(format!("Cloudflare token check failed: {e}")))?;
+    match cf_parse_response(primary_resp, primary_label).await {
+        Ok(_) => return Ok(true),
+        Err(primary_err) => {
+            let msg = primary_err.to_string();
+            let looks_like_token_type_mismatch =
+                msg.contains("code 1000") || msg.contains("Invalid API Token") || msg.contains("401");
+            if !looks_like_token_type_mismatch {
+                return Err(primary_err);
+            }
+            let fallback_resp = client
+                .get(&fallback_url)
+                .bearer_auth(token)
+                .send()
+                .await
+                .map_err(|e| AppError::Network(format!("Cloudflare token check failed: {e}")))?;
+            match cf_parse_response(fallback_resp, fallback_label).await {
+                Ok(_) => Ok(true),
+                Err(_) => Ok(false),
+            }
+        }
+    }
 }
 
 /// Executes the 6-step pure-Rust Cloudflare Worker + D1 + DO deployment pipeline.
@@ -345,7 +455,8 @@ where
 {
     let base = api_base.trim_end_matches('/');
     let acct = account_id.trim();
-    let token = api_token.trim();
+    let token_owned = normalize_cf_token(api_token);
+    let token = token_owned.as_str();
     if acct.is_empty() || token.is_empty() {
         return Err(AppError::Validation(
             "Cloudflare Account ID and API Token are required.".into(),
@@ -365,7 +476,7 @@ where
         .build()
         .map_err(|e| AppError::Network(format!("HTTP client error: {e}")))?;
 
-    // Step 1: Verify API Token & Fetch workers.dev Subdomain
+    // Step 1: Verify API Token (User or Account-owned) & Fetch workers.dev Subdomain
     on_progress(CfDeployProgress {
         step: 1,
         total_steps: 6,
@@ -373,13 +484,7 @@ where
         stage: "verify".into(),
         message: "Verifying Cloudflare API token and workers.dev subdomain…".into(),
     });
-    let verify_resp = client
-        .get(format!("{base}/user/tokens/verify"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|e| AppError::Network(format!("Cloudflare token check failed: {e}")))?;
-    let _ = cf_parse_response(verify_resp, "token verify").await?;
+    let verify_ok = verify_cf_api_token(&client, base, acct, token).await?;
 
     let sub_resp = client
         .get(format!("{base}/accounts/{acct}/workers/subdomain"))
@@ -387,7 +492,18 @@ where
         .send()
         .await
         .map_err(|e| AppError::Network(format!("Subdomain lookup failed: {e}")))?;
-    let sub_json = cf_parse_response(sub_resp, "workers subdomain lookup").await?;
+    let sub_json = match cf_parse_response(sub_resp, "workers subdomain lookup").await {
+        Ok(val) => val,
+        Err(sub_err) => {
+            if !verify_ok {
+                return Err(AppError::Network(
+                    "Cloudflare rejected this API Token (code 1000: Invalid API Token). Check that you copied the secret token value shown once when created (starts with cfat_ for Account API Tokens, NOT the 32-character Token ID or Global API Key), that it matches Account ID, and that it is not expired or revoked."
+                        .into(),
+                ));
+            }
+            return Err(sub_err);
+        }
+    };
     let subdomain = sub_json
         .get("result")
         .and_then(|r| r.get("subdomain"))
@@ -471,6 +587,8 @@ where
     let _ = cf_parse_response(migrate_resp, "D1 schema migration").await?;
 
     // Step 4: Upload ES-Module Worker + Durable Object (WebSocket Hibernation)
+    // Check existing Worker settings first so re-deploys skip the already-applied v1
+    // Durable Object migration (Cloudflare rejects duplicate migration tags with HTTP 412 / 10079).
     on_progress(CfDeployProgress {
         step: 4,
         total_steps: 6,
@@ -478,12 +596,43 @@ where
         stage: "worker_upload".into(),
         message: format!("Uploading Worker '{worker_name}' and Durable Object runtime…"),
     });
+    let mut include_do_migration = true;
+    if let Ok(settings_resp) = client
+        .get(format!(
+            "{base}/accounts/{acct}/workers/scripts/{worker_name}/settings"
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+    {
+        if settings_resp.status().is_success() {
+            if let Ok(settings_json) = settings_resp.json::<Value>().await {
+                let has_school_room_do = settings_json
+                    .get("result")
+                    .and_then(|r| r.get("bindings"))
+                    .and_then(|b| b.as_array())
+                    .map(|arr| {
+                        arr.iter().any(|item| {
+                            item.get("type").and_then(|t| t.as_str())
+                                == Some("durable_object_namespace")
+                                && item.get("class_name").and_then(|c| c.as_str())
+                                    == Some("SchoolRoomDO")
+                        })
+                    })
+                    .unwrap_or(false);
+                if has_school_room_do {
+                    include_do_migration = false;
+                }
+            }
+        }
+    }
     let (content_type, multipart_bytes) = build_multipart_worker_payload(
         &d1_database_id,
         school_sync_secret,
         ics_feed_token,
         &region,
         WORKER_SCRIPT_SOURCE,
+        include_do_migration,
     );
     let upload_resp = client
         .put(format!("{base}/accounts/{acct}/workers/scripts/{worker_name}"))
@@ -727,6 +876,7 @@ mod tests {
             "ics-token-9999",
             "apac",
             WORKER_SCRIPT_SOURCE,
+            true,
         );
         assert!(ct.starts_with("multipart/form-data; boundary="));
         let text = String::from_utf8(body).expect("utf8 multipart");
@@ -738,6 +888,18 @@ mod tests {
         assert!(text.contains("\"new_sqlite_classes\":[\"SchoolRoomDO\"]"));
         assert!(text.contains("export class SchoolRoomDO"));
         assert!(text.contains("acceptWebSocket"));
+
+        let (_ct2, redeploy_body) = build_multipart_worker_payload(
+            "d1-uuid-1234",
+            "secret-hex-abcd",
+            "ics-token-9999",
+            "apac",
+            WORKER_SCRIPT_SOURCE,
+            false,
+        );
+        let redeploy_text = String::from_utf8(redeploy_body).expect("utf8 multipart redeploy");
+        assert!(!redeploy_text.contains("\"migrations\""));
+        assert!(redeploy_text.contains("\"class_name\":\"SchoolRoomDO\""));
     }
 
     #[test]
@@ -801,30 +963,32 @@ mod tests {
 
         let server = tokio::spawn(async move {
             let mut d1_create_called = false;
-            for _ in 0..6 {
+            for _ in 0..7 {
                 let (mut sock, _) = listener.accept().await.expect("accept");
                 let mut buf = vec![0u8; 65536];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 let first_line = req.lines().next().unwrap_or("");
-                let resp_json = if first_line.contains("/user/tokens/verify") {
-                    r#"{"success":true,"result":{"status":"active"}}"#
+                let (status, resp_json) = if first_line.contains("/user/tokens/verify") {
+                    ("200 OK", r#"{"success":true,"result":{"status":"active"}}"#)
                 } else if first_line.contains("/workers/subdomain") && first_line.starts_with("GET") {
-                    r#"{"success":true,"result":{"subdomain":"vidyaschool"}}"#
+                    ("200 OK", r#"{"success":true,"result":{"subdomain":"vidyaschool"}}"#)
                 } else if first_line.contains("/d1/database") && first_line.starts_with("GET") {
-                    r#"{"success":true,"result":[{"uuid":"existing-db-uuid","name":"mcraft-vidya-db"}]}"#
+                    ("200 OK", r#"{"success":true,"result":[{"uuid":"existing-db-uuid","name":"mcraft-vidya-db"}]}"#)
                 } else if first_line.contains("/d1/database") && first_line.contains("/query") {
-                    r#"{"success":true,"result":[{"success":true}]}"#
+                    ("200 OK", r#"{"success":true,"result":[{"success":true}]}"#)
                 } else if first_line.contains("/d1/database") && first_line.starts_with("POST") {
                     d1_create_called = true;
-                    r#"{"success":true,"result":{"uuid":"new-db-uuid","name":"mcraft-vidya-db"}}"#
+                    ("200 OK", r#"{"success":true,"result":{"uuid":"new-db-uuid","name":"mcraft-vidya-db"}}"#)
+                } else if first_line.contains("/workers/scripts/") && first_line.contains("/settings") {
+                    ("404 Not Found", r#"{"success":false,"errors":[{"code":10007,"message":"Worker not found"}]}"#)
                 } else if first_line.contains("/workers/scripts/") {
-                    r#"{"success":true,"result":{"id":"ok"}}"#
+                    ("200 OK", r#"{"success":true,"result":{"id":"ok"}}"#)
                 } else {
-                    r#"{"success":true,"result":{}}"#
+                    ("200 OK", r#"{"success":true,"result":{}}"#)
                 };
                 let http = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     resp_json.len(),
                     resp_json
                 );
@@ -854,5 +1018,107 @@ mod tests {
         assert_eq!(cfg.worker_name, "mcraft-vidya-edge");
         assert_eq!(cfg.worker_url, "https://mcraft-vidya-edge.vidyaschool.workers.dev");
         assert_eq!(steps, vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn test_normalize_cf_token() {
+        assert_eq!(normalize_cf_token("  cfat_abc123  "), "cfat_abc123");
+        assert_eq!(normalize_cf_token("Bearer cfat_abc123"), "cfat_abc123");
+        assert_eq!(normalize_cf_token("  bearer \"cfut_xyz\n789\" "), "cfut_xyz789");
+    }
+
+    #[tokio::test]
+    async fn test_verify_account_owned_token_fallback() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock cf");
+        let addr = listener.local_addr().expect("addr");
+        let base = format!("http://{addr}/client/v4");
+
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("");
+                let (status, body) = if first_line.contains("/user/tokens/verify") {
+                    (
+                        "401 Unauthorized",
+                        r#"{"success":false,"errors":[{"code":1000,"message":"Invalid API Token"}]}"#,
+                    )
+                } else if first_line.contains("/accounts/acct-1/tokens/verify") {
+                    ("200 OK", r#"{"success":true,"result":{"status":"active"}}"#)
+                } else {
+                    ("404 Not Found", r#"{"success":false,"errors":[]}"#)
+                };
+                let http = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(http.as_bytes()).await;
+            }
+        });
+
+        let client = Client::new();
+        let ok = verify_cf_api_token(&client, &base, "acct-1", "tok-no-prefix")
+            .await
+            .expect("should fall back to account token verify");
+        assert!(ok);
+        server.await.expect("server join");
+    }
+
+    #[tokio::test]
+    async fn test_deploy_succeeds_when_verify_returns_1000_but_subdomain_authorizes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock cf");
+        let addr = listener.local_addr().expect("addr");
+        let base = format!("http://{addr}/client/v4");
+
+        let server = tokio::spawn(async move {
+            for _ in 0..8 {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 65536];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("");
+                let (status, resp_json) = if first_line.contains("/tokens/verify") {
+                    (
+                        "401 Unauthorized",
+                        r#"{"success":false,"errors":[{"code":1000,"message":"Invalid API Token"}]}"#,
+                    )
+                } else if first_line.contains("/workers/subdomain") && first_line.starts_with("GET") {
+                    ("200 OK", r#"{"success":true,"result":{"subdomain":"vidyaschool"}}"#)
+                } else if first_line.contains("/d1/database") && first_line.starts_with("GET") {
+                    ("200 OK", r#"{"success":true,"result":[{"uuid":"existing-db-uuid","name":"mcraft-school-db"}]}"#)
+                } else if first_line.contains("/d1/database") && first_line.contains("/query") {
+                    ("200 OK", r#"{"success":true,"result":[{"success":true}]}"#)
+                } else if first_line.contains("/workers/scripts/") && first_line.contains("/settings") {
+                    ("404 Not Found", r#"{"success":false,"errors":[{"code":10007,"message":"Worker not found"}]}"#)
+                } else {
+                    ("200 OK", r#"{"success":true,"result":{"id":"ok"}}"#)
+                };
+                let http = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_json.len(),
+                    resp_json
+                );
+                let _ = sock.write_all(http.as_bytes()).await;
+            }
+        });
+
+        let cfg = run_deploy_pipeline(
+            &base,
+            "acct-123456",
+            "tok-live-restricted",
+            "school",
+            "apac",
+            "sync-secret-hex",
+            "ics-tok-hex",
+            false,
+            |_| {},
+        )
+        .await
+        .expect("deploy should succeed when subdomain auth passes");
+        server.await.expect("server join");
+        assert_eq!(cfg.worker_url, "https://mcraft-school-edge.vidyaschool.workers.dev");
     }
 }

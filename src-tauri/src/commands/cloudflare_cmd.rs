@@ -2,7 +2,9 @@
 //! Staff Chat, Eigen-inspired Stickies Board, Live `.ics` Calendar Feed, and
 //! Local Cloud-Folder Bridge (iCloud Drive / Google Drive / OneDrive).
 
-use crate::commands::onboarding_rbac_cmd::load_org_profile_with_legacy;
+use crate::commands::onboarding_rbac_cmd::{
+    load_org_profile_with_legacy, SetupState, SETTING_SETUP_STATE,
+};
 use crate::engines::cloud_folder_bridge::{
     detect_cloud_folders, ensure_bridge_subfolders, get_bridge_status, infer_provider,
     save_bridge_config, spawn_bridge_watcher, CloudBridgeConfig, CloudBridgeStatus,
@@ -10,16 +12,16 @@ use crate::engines::cloud_folder_bridge::{
 };
 use crate::engines::cloudflare_deploy::{
     delete_keychain_secret, delete_remote_worker, generate_hex_secret_32,
-    generate_non_pii_ics_from_db, get_edge_status_sync, load_edge_config,
+    generate_non_pii_ics_from_db, get_edge_status_sync, load_edge_config, normalize_cf_token,
     persist_deployed_edge_config, ping_edge_health, read_keychain_secret, run_deploy_pipeline,
-    save_keychain_secret, CfDeployRequest, CfHealthReport, CloudflareEdgeStatus, EdgeChannel,
-    EdgeMessage, EdgeSticky, CF_API_BASE_DEFAULT, CF_KEYRING_SECRET_USER, CF_KEYRING_TOKEN_USER,
-    SETTING_CF_EDGE_CONFIG,
+    save_keychain_secret, CfDeployRequest, CfHealthReport, CloudflareEdgeConfig,
+    CloudflareEdgeStatus, EdgeChannel, EdgeMessage, EdgeSticky, CF_API_BASE_DEFAULT,
+    CF_KEYRING_SECRET_USER, CF_KEYRING_TOKEN_USER, SETTING_CF_EDGE_CONFIG,
 };
 use crate::error::AppError;
 use crate::security::rbac::{require_permission, Permission};
 use crate::state::{AppState, LanSyncEvent};
-use crate::storage::repo::set_app_setting_json;
+use crate::storage::repo::{get_app_setting_json, set_app_setting_json};
 use chrono::Utc;
 use reqwest::Client;
 use rusqlite::params;
@@ -53,6 +55,42 @@ fn require_edge_credentials(state: &AppState) -> Result<(String, String), AppErr
     Ok((cfg.worker_url, secret))
 }
 
+fn is_setup_completed(state: &AppState) -> bool {
+    state
+        .with_pool(|pool| get_app_setting_json::<SetupState>(pool, SETTING_SETUP_STATE))
+        .ok()
+        .flatten()
+        .map(|s| s.completed)
+        .unwrap_or(false)
+}
+
+/// Pure RBAC policy check for Cloudflare Edge setup actions:
+/// permits unauthenticated local setup ONLY while initial onboarding is incomplete;
+/// once setup is completed, `ManageOrganization` is strictly required.
+pub(crate) fn check_org_or_initial_setup(
+    session: Option<&crate::state::ActiveUserSession>,
+    setup_completed: bool,
+) -> Result<(), AppError> {
+    if !setup_completed && session.is_none() {
+        return Ok(());
+    }
+    crate::security::rbac::require_permission_for_session(
+        session,
+        Permission::ManageOrganization.as_key(),
+    )?;
+    Ok(())
+}
+
+fn require_org_or_initial_setup(state: &AppState) -> Result<(), AppError> {
+    let setup_completed = is_setup_completed(state);
+    let session = state.current_session();
+    if check_org_or_initial_setup(session.as_ref(), setup_completed).is_ok() {
+        return Ok(());
+    }
+    require_permission(state, Permission::ManageOrganization)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn cf_get_edge_status(state: State<'_, AppState>) -> Result<CloudflareEdgeStatus, AppError> {
     Ok(get_edge_status_sync(&state))
@@ -64,12 +102,12 @@ pub async fn cf_deploy_one_click(
     state: State<'_, AppState>,
     req: CfDeployRequest,
 ) -> Result<CloudflareEdgeStatus, AppError> {
-    require_permission(&state, Permission::ManageOrganization)?;
+    require_org_or_initial_setup(&state)?;
 
-    let token = if !req.api_token.trim().is_empty() {
-        let t = req.api_token.trim().to_string();
-        save_keychain_secret(CF_KEYRING_TOKEN_USER, &t)?;
-        t
+    let new_token = normalize_cf_token(&req.api_token);
+    let token_was_provided = !new_token.is_empty();
+    let token = if token_was_provided {
+        new_token
     } else {
         read_keychain_secret(CF_KEYRING_TOKEN_USER).ok_or_else(|| {
             AppError::Validation("Please enter a scoped Cloudflare API Token.".into())
@@ -78,11 +116,7 @@ pub async fn cf_deploy_one_click(
 
     let sync_secret = match read_keychain_secret(CF_KEYRING_SECRET_USER) {
         Some(existing) => existing,
-        None => {
-            let created = generate_hex_secret_32();
-            save_keychain_secret(CF_KEYRING_SECRET_USER, &created)?;
-            created
-        }
+        None => generate_hex_secret_32(),
     };
 
     let existing_cfg = load_edge_config(&state);
@@ -106,7 +140,24 @@ pub async fn cf_deploy_one_click(
             let _ = app_clone.emit("cloudflare-deploy:progress", progress);
         },
     )
-    .await?;
+    .await
+    .map_err(|err| {
+        if !token_was_provided && err.to_string().contains("code 1000") {
+            AppError::Network(format!(
+                "{err} (Note: you left the API Token field blank, so MCraft reused the previously saved Keychain token. Paste your new token directly into the box to replace it.)"
+            ))
+        } else {
+            err
+        }
+    })?;
+
+    // Only persist secrets to OS Keychain AFTER Cloudflare verifies the token & deploys cleanly.
+    if token_was_provided {
+        save_keychain_secret(CF_KEYRING_TOKEN_USER, &token)?;
+    }
+    if read_keychain_secret(CF_KEYRING_SECRET_USER).is_none() {
+        save_keychain_secret(CF_KEYRING_SECRET_USER, &sync_secret)?;
+    }
 
     let actor = state
         .active_session
@@ -116,6 +167,103 @@ pub async fn cf_deploy_one_click(
         .unwrap_or_else(|| "host_admin".into());
 
     persist_deployed_edge_config(&state, &deployed, &actor)?;
+    Ok(get_edge_status_sync(&state))
+}
+
+/// Validates and normalizes an existing Cloudflare Edge Worker URL entered by a teacher.
+pub(crate) fn normalize_edge_worker_url(raw: &str) -> Result<(String, String), AppError> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(AppError::Validation(
+            "Enter your school's Cloudflare Worker URL (e.g., https://mcraft.school.edu).".into(),
+        ));
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| AppError::Validation("Enter a valid https:// Worker URL.".into()))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err(AppError::Validation(
+            "Worker URL must start with https:// or http://.".into(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| AppError::Validation("Worker URL must include a valid hostname.".into()))?;
+    let worker_name = host.split('.').next().unwrap_or("mcraft-edge").to_string();
+    let origin = format!(
+        "{}://{}{}",
+        parsed.scheme(),
+        host,
+        parsed.port().map(|p| format!(":{p}")).unwrap_or_default()
+    );
+    Ok((origin, worker_name))
+}
+
+#[tauri::command]
+pub async fn cf_connect_existing_edge(
+    state: State<'_, AppState>,
+    worker_url: String,
+    sync_secret: String,
+) -> Result<CloudflareEdgeStatus, AppError> {
+    require_org_or_initial_setup(&state)?;
+    let (normalized_url, worker_name) = normalize_edge_worker_url(&worker_url)?;
+    let secret = sync_secret.trim().to_string();
+    if secret.is_empty() {
+        return Err(AppError::Validation(
+            "Enter the School Sync Secret shared by your school admin.".into(),
+        ));
+    }
+
+    let client = cf_client()?;
+    let health = ping_edge_health(&normalized_url).await;
+    if !health.ok {
+        return Err(AppError::Network(format!(
+            "Could not reach Cloudflare Edge at {normalized_url}: {}",
+            health.error.unwrap_or_else(|| "health check failed".into())
+        )));
+    }
+
+    // Verify the School Sync Secret against /api/edge/channels before persisting anything.
+    let auth_resp = client
+        .get(format!("{normalized_url}/api/edge/channels"))
+        .bearer_auth(&secret)
+        .send()
+        .await
+        .map_err(|e| AppError::Network(format!("Edge secret verification failed: {e}")))?;
+    if auth_resp.status().as_u16() == 401 || auth_resp.status().as_u16() == 403 {
+        return Err(AppError::Security(
+            "Invalid School Sync Secret for this Cloudflare Edge Worker.".into(),
+        ));
+    }
+    if !auth_resp.status().is_success() {
+        return Err(AppError::Network(format!(
+            "Edge verification returned HTTP {}",
+            auth_resp.status()
+        )));
+    }
+
+    save_keychain_secret(CF_KEYRING_SECRET_USER, &secret)?;
+
+    let cfg = CloudflareEdgeConfig {
+        account_id: String::new(),
+        worker_name,
+        worker_url: normalized_url,
+        d1_database_id: String::new(),
+        d1_database_name: String::new(),
+        region_hint: health.region.unwrap_or_else(|| "apac".into()),
+        deployed_at: Utc::now().to_rfc3339(),
+        ics_feed_token: String::new(),
+        last_calendar_published_at: None,
+    };
+
+    let actor = state
+        .active_session
+        .read()
+        .ok()
+        .and_then(|s| s.as_ref().map(|u| u.profile_id.clone()))
+        .unwrap_or_else(|| "setup_teacher".into());
+    persist_deployed_edge_config(&state, &cfg, &actor)?;
+
     Ok(get_edge_status_sync(&state))
 }
 
@@ -131,7 +279,7 @@ pub async fn cf_disconnect_edge(
     state: State<'_, AppState>,
     delete_remote_worker_flag: Option<bool>,
 ) -> Result<(), AppError> {
-    require_permission(&state, Permission::ManageOrganization)?;
+    require_org_or_initial_setup(&state)?;
     if delete_remote_worker_flag.unwrap_or(false) {
         if let (Some(cfg), Some(token)) = (
             load_edge_config(&state),
@@ -615,4 +763,63 @@ fn urlencoding_simple(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ActiveUserSession;
+
+    fn sample_session(role: &str) -> ActiveUserSession {
+        ActiveUserSession {
+            profile_id: format!("p_{role}"),
+            display_name: format!("Test {role}"),
+            role: role.to_string(),
+            is_primary_admin: role == "principal",
+            designation: None,
+            linked_teacher_id: None,
+            assigned_class_ids: vec![],
+            assigned_subjects: vec![],
+            must_change_pin: false,
+            permissions: vec![],
+        }
+    }
+
+    #[test]
+    fn test_initial_setup_cloudflare_rbac_gate() {
+        // During initial setup (before Admin profile exists), allow local deploy/test
+        assert!(check_org_or_initial_setup(None, false).is_ok());
+
+        // Once setup is completed, unauthenticated callers are strictly rejected
+        assert!(check_org_or_initial_setup(None, true).is_err());
+
+        // Non-admin teachers are rejected even after setup completes (or if signed in)
+        let teacher = sample_session("subject_teacher");
+        assert!(check_org_or_initial_setup(Some(&teacher), false).is_err());
+        assert!(check_org_or_initial_setup(Some(&teacher), true).is_err());
+
+        // Principal / admin is always allowed
+        let principal = sample_session("principal");
+        assert!(check_org_or_initial_setup(Some(&principal), false).is_ok());
+        assert!(check_org_or_initial_setup(Some(&principal), true).is_ok());
+    }
+
+    #[test]
+    fn test_normalize_edge_worker_url() {
+        let (url, name) =
+            normalize_edge_worker_url("  https://mcraft.zerni.xyz/api/edge/health  ").unwrap();
+        assert_eq!(url, "https://mcraft.zerni.xyz");
+        assert_eq!(name, "mcraft");
+
+        let (url2, name2) = normalize_edge_worker_url(
+            "https://mcraft-school-edge.example.workers.dev/",
+        )
+        .unwrap();
+        assert_eq!(url2, "https://mcraft-school-edge.example.workers.dev");
+        assert_eq!(name2, "mcraft-school-edge");
+
+        assert!(normalize_edge_worker_url("").is_err());
+        assert!(normalize_edge_worker_url("ftp://mcraft.zerni.xyz").is_err());
+        assert!(normalize_edge_worker_url("not-a-url").is_err());
+    }
 }

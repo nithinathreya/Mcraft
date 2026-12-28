@@ -224,6 +224,176 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // 0. Public status landing page (zero secrets, zero PII, no external assets)
+    if ((path === "/" || path === "/index.html") && request.method === "GET") {
+      let d1Ok = false;
+      try {
+        if (env.DB) {
+          const row = await env.DB.prepare("SELECT 1 AS ok").first();
+          d1Ok = Boolean(row && row.ok === 1);
+        }
+      } catch {
+        d1Ok = false;
+      }
+      const region = String(env.REGION_HINT || "apac").toUpperCase();
+      const statusColor = d1Ok ? "#1e5c45" : "#a1332b";
+      const statusBg = d1Ok ? "#e6f2ec" : "#fbeae9";
+      const statusLabel = d1Ok ? "Edge Online · D1 Healthy" : "Edge Online · D1 Unavailable";
+      const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MCraft Hybrid Edge Sync</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: #f6f2e9;
+      color: #1b2421;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 560px;
+      background: #fffdf8;
+      border: 1px solid #e0d9c8;
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 12px 32px rgba(27, 36, 33, 0.06);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: ${statusBg};
+      color: ${statusColor};
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: ${statusColor};
+    }
+    h1 {
+      margin: 14px 0 8px;
+      font-size: 22px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+    p {
+      margin: 0 0 18px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: #4a5752;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .stat {
+      padding: 12px;
+      border-radius: 10px;
+      background: #f6f2e9;
+      border: 1px solid #e5dfd0;
+    }
+    .stat .k {
+      font-size: 11px;
+      color: #66736e;
+      margin-bottom: 4px;
+    }
+    .stat .v {
+      font-size: 14px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .note {
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #eef4f1;
+      border: 1px solid #cfe0d7;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #214537;
+      margin-bottom: 18px;
+    }
+    .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 13px;
+    }
+    a.btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: #1e5c45;
+      color: #fffdf8;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    a.btn:hover { background: #184a37; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      background: #f1ece1;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    @media (max-width: 520px) {
+      .grid { grid-template-columns: 1fr; }
+      .card { padding: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge"><span class="dot"></span>${statusLabel}</span>
+    <h1>MCraft Hybrid Edge Sync</h1>
+    <p>This Cloudflare Worker powers real-time <strong>Staff Chat</strong>, <strong>Stickies Board</strong>, live lesson note collaboration, and published non-PII <code>.ics</code> calendar feeds for your MCraft desktop app.</p>
+    <div class="grid">
+      <div class="stat"><div class="k">Region</div><div class="v">${region}</div></div>
+      <div class="stat"><div class="k">D1 Database</div><div class="v">${d1Ok ? "Connected" : "Degraded"}</div></div>
+      <div class="stat"><div class="k">API Version</div><div class="v">1.0.0</div></div>
+    </div>
+    <div class="note">
+      <strong>DPDP Act 2023 Local-First Notice:</strong> Student PII (names, roll numbers, guardian contacts, Aadhaar/APAAR, report cards) never leaves your school's encrypted SQLCipher desktop vault. To open the full LMS UI in a browser, connect through MCraft's School LAN Host or Cloudflare Quick Tunnel.
+    </div>
+    <div class="links">
+      <a class="btn" href="/api/edge/health">View Health JSON</a>
+      <span>API base: <code>/api/edge/*</code></span>
+    </div>
+  </main>
+</body>
+</html>`;
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
+    }
+
+    if (path === "/favicon.ico" && request.method === "GET") {
+      return new Response(null, { status: 204 });
+    }
+
     // 1. Public health check (no secret required; returns zero PII)
     if (path === "/api/edge/health" && request.method === "GET") {
       let d1Ok = false;

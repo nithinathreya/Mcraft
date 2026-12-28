@@ -119,10 +119,15 @@ jobs:
             - **Linux (x64)**: `.AppImage` / `.deb`
 
             ### What's New
-            - **Optional 1-Click Companion Engines**: Download `deckcraft-cli` and `wordcraft-cli` directly from upstream GitHub Releases inside Setup Wizard or Settings (zero `sudo` / admin rights required).
-            - **Cross-Platform Keyring & macOS Touch ID**: Enabled real OS backends (`apple-native`, `windows-native`, `sync-secret-service`) with AES-256-GCM encrypted fallback stores and native macOS `LocalAuthentication` Touch ID vault unlock (eliminating ad-hoc Keychain ACL password loops).
-            - **NCERT Hub Performance**: Progressive catalog windowing (48 cards per batch with infinite scroll), memoized cards (`content-visibility: auto`), deferred search, and 10-minute query caching for smooth scrolling across 1,179 books.
-            - **UI Stability & Jitter Fixes**: Double-buffered PDF canvas rendering, eliminated Board News double-fetching, stable scrollbar gutters, and skeleton loaders across Exam Prep and NCERT Hub.
+            - **Teacher-Only Setup & Cloudflare Edge Join**: Streamlined 2-step **Teacher-Only Setup** mode in the Setup Wizard, plus **Join School Edge** (Worker URL + Sync Key, no API token needed) and a live **Deploy & Test** card during onboarding.
+            - **Shareable Sync URL & Sync Key in Settings**: Admins can view (Show/Hide), copy individually, or **Copy Both for Teacher** directly from **Settings → Cloudflare Edge**.
+            - **Cloudflare 1-Click Deploy Reliability**:
+              - Normalized IPC error payloads (`formatIpcError` / `toIpcError`) so real errors replace `[object Object]`.
+              - Supported both User API Tokens and Account-owned (`cfat_…`) API Tokens with fallback verification and direct `/workers/subdomain` auth probe.
+              - Only persists API tokens to the OS Keychain after verification and deployment succeed.
+              - Fixed Durable Object re-deploy **HTTP 412 (code 10079)** by omitting duplicate `v1` migrations once `SchoolRoomDO` exists.
+              - Added actionable 403 permission hints and a clean status landing page at `/` on the Edge Worker.
+            - **Calendar Sync QR Code Fix**: Upgraded the offline ISO/IEC 18004 QR generator from Versions 1–4 (78 bytes) to **Versions 1–9 (230 bytes)** with multi-block Reed-Solomon ECC and BCH version info, eliminating URL truncation on Android scans.
 
             ### Notes
             - Built without the optional external `deckcraft-cli` / `wordcraft-cli` PPTX/DOCX sidecars (installable optionally from Setup/Settings; native Rust Slide Studio IR, Prepare Notes, School LAN, Mobile UI, and Cloudflare Quick Tunnel work out of the box).

@@ -73,6 +73,7 @@ pub const BLOCKED_LAN_COMMANDS: &[&str] = &[
     "school_lan_tunnel_get_status",
     "school_lan_tunnel_install_cloudflared",
     "cf_deploy_one_click",
+    "cf_connect_existing_edge",
     "cf_disconnect_edge",
     "cf_publish_calendar_ics",
     "cf_get_ws_connect_info",

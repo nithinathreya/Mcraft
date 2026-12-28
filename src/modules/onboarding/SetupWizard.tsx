@@ -13,12 +13,15 @@ import {
   UserPlus,
   Building2,
   Users,
+  Wifi,
+  GraduationCap,
 } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { SUPPORTED_LANGUAGES } from "@/i18n/languages";
 import { CompanionEnginesCard } from "@/components/common/CompanionEnginesCard";
+import { CloudflareSetupCard } from "@/components/common/CloudflareSetupCard";
 import { INDIAN_CALENDAR_REGIONS } from "@/modules/calendar/indianRegions";
-import { tauriApi } from "@/lib/tauriApi";
+import { formatIpcError, tauriApi } from "@/lib/tauriApi";
 import type {
   BootstrapAuthState,
   InitialTeacherInput,
@@ -137,6 +140,7 @@ interface SetupWizardProps {
   initialOrg?: OrganizationProfile | null;
   needsLegacyMigration?: boolean;
   onVaultInitialized?: () => void;
+  onOpenLanConnect?: () => void;
   onCompleted: (auth: BootstrapAuthState) => void;
 }
 
@@ -145,10 +149,13 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   initialOrg,
   needsLegacyMigration,
   onVaultInitialized,
+  onOpenLanConnect,
   onCompleted,
 }) => {
   const { theme, toggleTheme, language, setLanguage } = useAppStore();
   const isFresh = mode === "fresh";
+  const [setupRole, setSetupRole] = useState<"school" | "teacher">("school");
+  const isTeacherOnly = setupRole === "teacher";
   const [step, setStep] = useState<number>(isFresh ? 1 : 2);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -194,14 +201,21 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   const [requireLoginOnLaunch, setRequireLoginOnLaunch] = useState(false);
 
   const stepsMeta = useMemo(
-    () => [
-      { id: 1, title: "Vault & Language", subtitle: "Encryption & locale", icon: Lock },
-      { id: 2, title: "Organization", subtitle: "School & board", icon: Building2 },
-      { id: 3, title: "Admin Account", subtitle: "Principal PIN", icon: ShieldCheck },
-      { id: 4, title: "Team & Finish", subtitle: "Optional staff", icon: Users },
-    ],
-    []
+    () =>
+      isTeacherOnly
+        ? [
+            { id: 1, title: "Vault & Language", subtitle: "Encryption & locale", icon: Lock },
+            { id: 2, title: "Teacher & Connect", subtitle: "Profile & sync", icon: GraduationCap },
+          ]
+        : [
+            { id: 1, title: "Vault & Language", subtitle: "Encryption & locale", icon: Lock },
+            { id: 2, title: "Organization", subtitle: "School & board", icon: Building2 },
+            { id: 3, title: "Admin Account", subtitle: "Principal PIN", icon: ShieldCheck },
+            { id: 4, title: "Team & Finish", subtitle: "Optional staff", icon: Users },
+          ],
+    [isTeacherOnly]
   );
+  const totalSteps = stepsMeta.length;
 
   const strength = computePassStrength(passphrase);
 
@@ -223,7 +237,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         setStep(2);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatIpcError(err));
     } finally {
       setBusy(false);
     }
@@ -239,7 +253,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         setStep(2);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatIpcError(err));
     } finally {
       setBusy(false);
     }
@@ -302,10 +316,24 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
 
   const handleFinish = async () => {
     setError(null);
+    if (isTeacherOnly) {
+      if (!adminName.trim()) {
+        setError("Please enter your name.");
+        return;
+      }
+      if (!/^\d{4,6}$/.test(adminPin)) {
+        setError("Quick unlock PIN must be 4 to 6 numeric digits.");
+        return;
+      }
+      if (adminPin !== confirmAdminPin) {
+        setError("PIN confirmation does not match.");
+        return;
+      }
+    }
     setBusy(true);
     try {
       const org: OrganizationProfile = {
-        school_name: schoolName.trim(),
+        school_name: schoolName.trim() || (isTeacherOnly ? "My Classroom" : "My School"),
         institution_type: institutionType,
         board_code: boardCode,
         region_code: regionCode,
@@ -319,12 +347,16 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
       const auth = await tauriApi.completeInitialSetup({
         organization: org,
         admin_name: adminName.trim(),
-        admin_designation: adminDesignation.trim() || "Principal / Administrator",
+        admin_designation: isTeacherOnly
+          ? "Teacher"
+          : adminDesignation.trim() || "Principal / Administrator",
         admin_email: adminEmail.trim() || null,
         admin_pin: adminPin,
-        initial_teachers: teachers,
-        load_demo_dataset: loadDemo,
-        require_profile_login_on_launch: requireLoginOnLaunch || teachers.length > 0 || loadDemo,
+        initial_teachers: isTeacherOnly ? [] : teachers,
+        load_demo_dataset: isTeacherOnly ? false : loadDemo,
+        require_profile_login_on_launch: isTeacherOnly
+          ? false
+          : requireLoginOnLaunch || teachers.length > 0 || loadDemo,
       });
       onCompleted(auth);
     } catch (err) {
@@ -348,13 +380,16 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-3 md:hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-[var(--text-primary)]">
-              Step {step} of 4 · {stepsMeta.find((s) => s.id === step)?.title}
+              Step {step} of {totalSteps} · {stepsMeta.find((s) => s.id === step)?.title}
             </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-active)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
               <ShieldCheck className="h-3 w-3" /> DPDP Local
             </span>
           </div>
-          <div className="mt-2 grid grid-cols-4 gap-1.5" aria-hidden="true">
+          <div
+            className={`mt-2 grid gap-1.5 ${isTeacherOnly ? "grid-cols-2" : "grid-cols-4"}`}
+            aria-hidden="true"
+          >
             {stepsMeta.map((s) => (
               <div
                 key={s.id}
@@ -464,6 +499,55 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               </div>
             )}
 
+            {((isFresh && step === 1) || (!isFresh && step === 2)) && (
+              <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSetupRole("school");
+                    setError(null);
+                  }}
+                  className={`flex items-start gap-2.5 rounded-[var(--radius-md)] border p-2.5 text-left transition-colors ${
+                    !isTeacherOnly
+                      ? "border-[var(--accent-primary)] bg-[var(--bg-active)]"
+                      : "border-[var(--border-default)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      School / Admin Setup
+                    </div>
+                    <div className="text-[10px] text-[var(--text-secondary)]">
+                      Full school profile, multi-staff roles &amp; deploy Edge
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSetupRole("teacher");
+                    setError(null);
+                  }}
+                  className={`flex items-start gap-2.5 rounded-[var(--radius-md)] border p-2.5 text-left transition-colors ${
+                    isTeacherOnly
+                      ? "border-[var(--accent-primary)] bg-[var(--bg-active)]"
+                      : "border-[var(--border-default)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <GraduationCap className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Teacher-Only Setup
+                    </div>
+                    <div className="text-[10px] text-[var(--text-secondary)]">
+                      Quick solo workspace · join school Cloudflare or Wi-Fi
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+
             {step === 1 && (
               <div className="space-y-4">
                 <div>
@@ -568,7 +652,114 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               </div>
             )}
 
-            {step === 2 && (
+            {step === 2 && isTeacherOnly && (
+              <div className="space-y-3.5">
+                <div>
+                  <h2 className="text-lg font-semibold tracking-tight">
+                    Teacher-Only Setup
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                    Set up your personal offline teaching workspace and optionally connect to your school&apos;s Cloudflare Edge or Wi-Fi host.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                      Your Name *
+                    </label>
+                    <input
+                      autoFocus
+                      value={adminName}
+                      onChange={(e) => setAdminName(e.target.value)}
+                      placeholder="e.g., Anita Sharma"
+                      className="h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs focus:border-[var(--border-focus)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                      School / Classroom (Optional)
+                    </label>
+                    <input
+                      value={schoolName}
+                      onChange={(e) => setSchoolName(e.target.value)}
+                      placeholder="e.g., Class 10 Science"
+                      className="h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 text-xs focus:border-[var(--border-focus)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <CustomDropdown
+                    label="Education Board"
+                    value={boardCode}
+                    options={BOARDS}
+                    onChange={setBoardCode}
+                  />
+                  <CustomDropdown
+                    label="State / UT Region"
+                    value={regionCode}
+                    options={INDIAN_CALENDAR_REGIONS.map((r) => ({
+                      value: r.code,
+                      label: r.label,
+                    }))}
+                    onChange={setRegionCode}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                      Quick PIN (4–6 digits) *
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={adminPin}
+                      onChange={(e) => setAdminPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      placeholder="••••"
+                      className="h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 font-mono text-sm tracking-[0.25em] focus:border-[var(--border-focus)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                      Confirm PIN *
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={confirmAdminPin}
+                      onChange={(e) =>
+                        setConfirmAdminPin(e.target.value.replace(/\D/g, "").slice(0, 6))
+                      }
+                      placeholder="••••"
+                      className="h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 font-mono text-sm tracking-[0.25em] focus:border-[var(--border-focus)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <CloudflareSetupCard
+                  defaultSchoolName={schoolName}
+                  defaultTab="join"
+                  defaultExpanded
+                />
+
+                {onOpenLanConnect && (
+                  <button
+                    type="button"
+                    onClick={onOpenLanConnect}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    Or join an existing School Wi-Fi Host instead
+                  </button>
+                )}
+              </div>
+            )}
+
+            {step === 2 && !isTeacherOnly && (
               <div className="space-y-4">
                 <div>
                   <h2 className="text-lg font-semibold tracking-tight">
@@ -888,6 +1079,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                   </label>
                 </div>
 
+                <CloudflareSetupCard defaultSchoolName={schoolName} />
+
                 <CompanionEnginesCard compact />
               </div>
             )}
@@ -907,7 +1100,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               <ChevronLeft className="h-3.5 w-3.5" /> Back
             </button>
 
-            {step < 4 ? (
+            {step < totalSteps ? (
               <button
                 type="button"
                 disabled={busy}
@@ -928,7 +1121,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
                 className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
               >
                 <Check className="h-3.5 w-3.5" />
-                {busy ? "Setting up…" : "Complete Setup & Open Workspace"}
+                {busy
+                  ? "Setting up…"
+                  : isTeacherOnly
+                  ? "Complete Setup & Start Teaching"
+                  : "Complete Setup & Open Workspace"}
               </button>
             )}
           </div>

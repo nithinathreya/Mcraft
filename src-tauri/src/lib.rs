@@ -485,6 +485,7 @@ pub fn run() {
             // Hybrid Cloudflare Edge (1-Click Worker + D1 + DO), Staff Collab & Cloud Folder Bridge
             commands::cloudflare_cmd::cf_get_edge_status,
             commands::cloudflare_cmd::cf_deploy_one_click,
+            commands::cloudflare_cmd::cf_connect_existing_edge,
             commands::cloudflare_cmd::cf_test_edge_connection,
             commands::cloudflare_cmd::cf_disconnect_edge,
             commands::cloudflare_cmd::cf_publish_calendar_ics,

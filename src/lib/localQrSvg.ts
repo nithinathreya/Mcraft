@@ -1,5 +1,6 @@
-//! Minimal offline ISO/IEC 18004 QR Code generator (Byte mode, ECC Level L, Versions 1–4).
-//! Zero external dependencies and zero network calls — generates real scannable SVGs for local LAN URLs.
+//! Offline ISO/IEC 18004 QR Code generator (Byte mode, ECC Level L, Versions 1–9).
+//! Zero external dependencies and zero network calls — supports URLs up to 230 UTF-8 bytes
+//! (including long `.ics?token=<64-hex>` calendar subscription feeds).
 
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
@@ -47,19 +48,48 @@ function rsCompute(data: number[], ecLen: number): number[] {
   return res;
 }
 
-// Single-block Level-L specs for Versions 1..4 (handles URLs up to 78 UTF-8 bytes)
-const VERSION_SPECS = [
-  { version: 1, size: 21, dataCw: 19, ecCw: 7, align: [] as number[] },
-  { version: 2, size: 25, dataCw: 34, ecCw: 10, align: [18] },
-  { version: 3, size: 29, dataCw: 55, ecCw: 15, align: [22] },
-  { version: 4, size: 33, dataCw: 80, ecCw: 20, align: [26] },
+/** ISO/IEC 18004 BCH(18, 6) version information bits (generator 0x1F25) for Versions >= 7. */
+function versionInfoBits(version: number): number {
+  let d = version << 12;
+  for (let i = 5; i >= 0; i--) {
+    if ((d >> (i + 12)) & 1) {
+      d ^= 0x1f25 << i;
+    }
+  }
+  return (version << 12) | d;
+}
+
+interface VersionSpec {
+  version: number;
+  size: number;
+  dataCw: number;
+  ecCwPerBlock: number;
+  blocks: number[];
+  align: number[];
+}
+
+// ISO/IEC 18004 Level-L specs for Versions 1..9 (Byte mode 8-bit count => up to 230 UTF-8 bytes)
+const VERSION_SPECS: VersionSpec[] = [
+  { version: 1, size: 21, dataCw: 19, ecCwPerBlock: 7, blocks: [19], align: [] },
+  { version: 2, size: 25, dataCw: 34, ecCwPerBlock: 10, blocks: [34], align: [6, 18] },
+  { version: 3, size: 29, dataCw: 55, ecCwPerBlock: 15, blocks: [55], align: [6, 22] },
+  { version: 4, size: 33, dataCw: 80, ecCwPerBlock: 20, blocks: [80], align: [6, 26] },
+  { version: 5, size: 37, dataCw: 108, ecCwPerBlock: 26, blocks: [108], align: [6, 30] },
+  { version: 6, size: 41, dataCw: 136, ecCwPerBlock: 18, blocks: [68, 68], align: [6, 34] },
+  { version: 7, size: 45, dataCw: 156, ecCwPerBlock: 20, blocks: [78, 78], align: [6, 22, 38] },
+  { version: 8, size: 49, dataCw: 194, ecCwPerBlock: 24, blocks: [97, 97], align: [6, 24, 42] },
+  { version: 9, size: 53, dataCw: 232, ecCwPerBlock: 30, blocks: [116, 116], align: [6, 26, 46] },
 ];
+
+export const MAX_QR_UTF8_BYTES = VERSION_SPECS[VERSION_SPECS.length - 1].dataCw - 2; // 230
 
 export function generateQrMatrix(text: string): boolean[][] {
   const utf8 = Array.from(new TextEncoder().encode(text));
-  const spec =
-    VERSION_SPECS.find((s) => utf8.length <= s.dataCw - 2) ?? VERSION_SPECS[VERSION_SPECS.length - 1];
-  const payload = utf8.slice(0, spec.dataCw - 2);
+  const spec = VERSION_SPECS.find((s) => utf8.length <= s.dataCw - 2);
+  if (!spec) {
+    throw new Error(`QR payload too long (${utf8.length} bytes; max ${MAX_QR_UTF8_BYTES}).`);
+  }
+  const payload = utf8;
 
   // Build bit buffer (Byte mode 0100 + 8-bit length + bytes + terminator)
   const bits: number[] = [];
@@ -84,8 +114,30 @@ export function generateQrMatrix(text: string): boolean[][] {
     padToggle++;
   }
 
-  const ecBytes = rsCompute(dataBytes, spec.ecCw);
-  const allBytes = [...dataBytes, ...ecBytes];
+  // Split into RS blocks, compute EC codewords per block, and interleave
+  const dataBlocks: number[][] = [];
+  const ecBlocks: number[][] = [];
+  let offset = 0;
+  for (const blkLen of spec.blocks) {
+    const blk = dataBytes.slice(offset, offset + blkLen);
+    offset += blkLen;
+    dataBlocks.push(blk);
+    ecBlocks.push(rsCompute(blk, spec.ecCwPerBlock));
+  }
+
+  const maxDataLen = Math.max(...dataBlocks.map((b) => b.length));
+  const allBytes: number[] = [];
+  for (let i = 0; i < maxDataLen; i++) {
+    for (const blk of dataBlocks) {
+      if (i < blk.length) allBytes.push(blk[i]);
+    }
+  }
+  for (let i = 0; i < spec.ecCwPerBlock; i++) {
+    for (const ec of ecBlocks) {
+      if (i < ec.length) allBytes.push(ec[i]);
+    }
+  }
+
   const allBits: number[] = [];
   for (const b of allBytes) {
     for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
@@ -124,9 +176,12 @@ export function generateQrMatrix(text: string): boolean[][] {
   placeFinder(0, n - 7);
   placeFinder(n - 7, 0);
 
-  // Alignment patterns
+  // Alignment patterns (skip corners overlapping finder patterns)
   for (const ar of spec.align) {
     for (const ac of spec.align) {
+      if ((ar <= 8 && ac <= 8) || (ar <= 8 && ac >= n - 9) || (ar >= n - 9 && ac <= 8)) {
+        continue;
+      }
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
@@ -153,6 +208,18 @@ export function generateQrMatrix(text: string): boolean[][] {
   for (let i = 0; i < 8; i++) {
     reserved[8][n - 1 - i] = true;
     reserved[n - 1 - i][8] = true;
+  }
+
+  // Version information bits (Versions >= 7)
+  if (spec.version >= 7) {
+    const vBits = versionInfoBits(spec.version);
+    for (let i = 0; i < 18; i++) {
+      const bit = ((vBits >> i) & 1) === 1;
+      const a = Math.floor(i / 3);
+      const b = n - 11 + (i % 3);
+      setMod(a, b, bit, true);
+      setMod(b, a, bit, true);
+    }
   }
 
   // Place data bits (zigzag upwards/downwards) with mask 0: (r + c) % 2 === 0

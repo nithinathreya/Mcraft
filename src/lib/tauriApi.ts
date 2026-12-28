@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { cachedCall, clearAllQueryCache, invalidateCache } from "./queryCache";
+import { formatIpcError, toIpcError } from "./ipcError";
 import { useAppStore } from "@/store/appStore";
+export { formatIpcError };
 import type {
   AiSettings,
   AppTransportMode,
@@ -100,7 +102,11 @@ function handleLanSessionExpired() {
 export async function callIpc<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const isLocalLanCommand = cmd.startsWith("lan_client_") || cmd.startsWith("lan_discover_");
   if (isLocalLanCommand) {
-    return invoke<T>(cmd, args);
+    try {
+      return await invoke<T>(cmd, args);
+    } catch (err) {
+      throw toIpcError(err);
+    }
   }
 
   const mode = getTransportMode();
@@ -109,14 +115,11 @@ export async function callIpc<T>(cmd: string, args?: Record<string, unknown>): P
     try {
       return await invoke<T>("lan_client_invoke", { cmd, args: args ?? {} });
     } catch (err) {
-      const msg =
-        typeof err === "object" && err !== null && "message" in err
-          ? String((err as { message: unknown }).message)
-          : String(err);
-      if (msg.includes("LAN_SESSION_EXPIRED")) {
+      const wrapped = toIpcError(err);
+      if (wrapped.message.includes("LAN_SESSION_EXPIRED")) {
         handleLanSessionExpired();
       }
-      throw err;
+      throw wrapped;
     }
   }
 
@@ -143,7 +146,11 @@ export async function callIpc<T>(cmd: string, args?: Record<string, unknown>): P
     return payload.data as T;
   }
 
-  return invoke<T>(cmd, args);
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (err) {
+    throw toIpcError(err);
+  }
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
@@ -3182,6 +3189,11 @@ export const tauriApi = {
     req: import("./types").CfDeployRequest
   ): Promise<import("./types").CloudflareEdgeStatus> =>
     callIpc("cf_deploy_one_click", { req }),
+  cfConnectExistingEdge: async (
+    workerUrl: string,
+    syncSecret: string
+  ): Promise<import("./types").CloudflareEdgeStatus> =>
+    callIpc("cf_connect_existing_edge", { workerUrl, syncSecret }),
   cfTestEdgeConnection: async (): Promise<import("./types").CfHealthReport> =>
     callIpc("cf_test_edge_connection"),
   cfDisconnectEdge: async (deleteRemoteWorkerFlag = false): Promise<void> =>

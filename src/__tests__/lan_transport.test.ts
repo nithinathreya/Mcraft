@@ -184,6 +184,111 @@ describe("School LAN Transport Layer & Zero-PII Guarantees", () => {
     expect(svgPath.length).toBeGreaterThan(100);
   });
 
+  it("encodes a full 152-char Cloudflare .ics calendar URL in QR Version 7 without truncation", () => {
+    const token = "a1b2c3d4".repeat(8); // 64-char hex token
+    const url = `https://mcraft-mcraft-edge.nithinathreya-nithin.workers.dev/api/edge/calendar.ics?token=${token}`;
+    expect(url.length).toBe(152);
+
+    const matrix = generateQrMatrix(url);
+    expect(matrix.length).toBe(45); // ISO/IEC 18004 Version 7
+
+    // Decode exact reserved mask & extract interleaved 2-block Version 7 Level-L codewords
+    const n = 45;
+    const align = [6, 22, 38];
+    const reserved: boolean[][] = Array.from({ length: n }, () => Array(n).fill(false));
+    const mark = (r: number, c: number) => {
+      if (r >= 0 && c >= 0 && r < n && c < n) reserved[r][c] = true;
+    };
+    const markFinder = (row: number, col: number) => {
+      for (let dr = -1; dr <= 7; dr++) {
+        for (let dc = -1; dc <= 7; dc++) mark(row + dr, col + dc);
+      }
+    };
+    markFinder(0, 0);
+    markFinder(0, n - 7);
+    markFinder(n - 7, 0);
+    for (const ar of align) {
+      for (const ac of align) {
+        if ((ar <= 8 && ac <= 8) || (ar <= 8 && ac >= n - 9) || (ar >= n - 9 && ac <= 8)) continue;
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) mark(ar + dr, ac + dc);
+        }
+      }
+    }
+    for (let i = 8; i < n - 8; i++) {
+      mark(6, i);
+      mark(i, 6);
+    }
+    mark(4 * 7 + 9, 8);
+    for (let i = 0; i < 9; i++) {
+      mark(8, i);
+      mark(i, 8);
+    }
+    for (let i = 0; i < 8; i++) {
+      mark(8, n - 1 - i);
+      mark(n - 1 - i, 8);
+    }
+    // Check Version 7 BCH(18,6) version info bits (0x07C94) match both corners
+    let vBottomLeft = 0;
+    let vTopRight = 0;
+    for (let i = 0; i < 18; i++) {
+      const a = Math.floor(i / 3);
+      const b = n - 11 + (i % 3);
+      mark(a, b);
+      mark(b, a);
+      if (matrix[a][b]) vTopRight |= 1 << i;
+      if (matrix[b][a]) vBottomLeft |= 1 << i;
+    }
+    expect(vTopRight).toBe(0x07c94);
+    expect(vBottomLeft).toBe(0x07c94);
+
+    // Read zigzag unmasked bits (mask 0: (r + c) % 2 === 0)
+    const bits: number[] = [];
+    let goingUp = true;
+    for (let col = n - 1; col >= 1; col -= 2) {
+      if (col === 6) col -= 1;
+      for (let step = 0; step < n; step++) {
+        const r = goingUp ? n - 1 - step : step;
+        for (let dc = 0; dc < 2; dc++) {
+          const c = col - dc;
+          if (reserved[r][c]) continue;
+          const raw = matrix[r][c];
+          bits.push(((r + c) % 2 === 0 ? !raw : raw) ? 1 : 0);
+        }
+      }
+      goingUp = !goingUp;
+    }
+
+    const codewords: number[] = [];
+    for (let i = 0; i + 8 <= bits.length; i += 8) {
+      let v = 0;
+      for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
+      codewords.push(v);
+    }
+    // De-interleave 2 equal 78-byte data blocks
+    const blk0: number[] = [];
+    const blk1: number[] = [];
+    for (let i = 0; i < 78; i++) {
+      blk0.push(codewords[i * 2]);
+      blk1.push(codewords[i * 2 + 1]);
+    }
+    const stream = [...blk0, ...blk1];
+    const dataBits: number[] = [];
+    for (const byte of stream) {
+      for (let i = 7; i >= 0; i--) dataBits.push((byte >> i) & 1);
+    }
+    const readBits = (start: number, len: number) => {
+      let val = 0;
+      for (let i = 0; i < len; i++) val = (val << 1) | dataBits[start + i];
+      return val;
+    };
+    expect(readBits(0, 4)).toBe(0b0100); // Byte mode
+    const len = readBits(4, 8);
+    expect(len).toBe(152);
+    const bytes = Array.from({ length: len }, (_, i) => readBits(12 + i * 8, 8));
+    expect(new TextDecoder().decode(new Uint8Array(bytes))).toBe(url);
+  });
+
   it("routes all core feature tauriApi methods through /api/lan/rpc in browser LAN mode", async () => {
     const calls: string[] = [];
     const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {

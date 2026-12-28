@@ -432,6 +432,7 @@ export default function App() {
         <div className="relative">
           <SetupWizard
             mode="fresh"
+            onOpenLanConnect={() => setShowLanConnect(true)}
             onVaultInitialized={() => {
               setVaultInitialized(true);
               setVaultUnlocked(true);
