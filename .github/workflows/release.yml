@@ -119,15 +119,11 @@ jobs:
             - **Linux (x64)**: `.AppImage` / `.deb`
 
             ### What's New
-            - **Teacher-Only Setup & Cloudflare Edge Join**: Streamlined 2-step **Teacher-Only Setup** mode in the Setup Wizard, plus **Join School Edge** (Worker URL + Sync Key, no API token needed) and a live **Deploy & Test** card during onboarding.
-            - **Shareable Sync URL & Sync Key in Settings**: Admins can view (Show/Hide), copy individually, or **Copy Both for Teacher** directly from **Settings → Cloudflare Edge**.
-            - **Cloudflare 1-Click Deploy Reliability**:
-              - Normalized IPC error payloads (`formatIpcError` / `toIpcError`) so real errors replace `[object Object]`.
-              - Supported both User API Tokens and Account-owned (`cfat_…`) API Tokens with fallback verification and direct `/workers/subdomain` auth probe.
-              - Only persists API tokens to the OS Keychain after verification and deployment succeed.
-              - Fixed Durable Object re-deploy **HTTP 412 (code 10079)** by omitting duplicate `v1` migrations once `SchoolRoomDO` exists.
-              - Added actionable 403 permission hints and a clean status landing page at `/` on the Edge Worker.
-            - **Calendar Sync QR Code Fix**: Upgraded the offline ISO/IEC 18004 QR generator from Versions 1–4 (78 bytes) to **Versions 1–9 (230 bytes)** with multi-block Reed-Solomon ECC and BCH version info, eliminating URL truncation on Android scans.
+            - **Fixed `package.json` ↔ `package-lock.json` Dependency Sync**:
+              - Added `katex` (`^0.16.47`) to root lockfile dependencies so `npm ci` on fresh machines stays in exact sync with `package.json`.
+              - Moved `@cloudrumbles/indic-transliterate` (`^1.2.2`) to `optionalDependencies` in `package.json` so the offline Indic transliteration bridge works after `npm ci` without breaking installs on platforms without prebuilt native binaries.
+              - Pruned unused stale lockfile entries (`@indic-transliteration/sanscript`, `dagre`, `@types/dagre`, `sarvamai`).
+            - **Includes all `v0.1.2` features**: Teacher-Only Setup, Join School Edge, shareable Sync URL & Sync Key in Settings, Cloudflare 1-click deploy fixes, and ISO/IEC 18004 QR Versions 1–9.
 
             ### Notes
             - Built without the optional external `deckcraft-cli` / `wordcraft-cli` PPTX/DOCX sidecars (installable optionally from Setup/Settings; native Rust Slide Studio IR, Prepare Notes, School LAN, Mobile UI, and Cloudflare Quick Tunnel work out of the box).
