@@ -119,11 +119,9 @@ jobs:
             - **Linux (x64)**: `.AppImage` / `.deb`
 
             ### What's New
-            - **Fixed `package.json` ↔ `package-lock.json` Dependency Sync**:
-              - Added `katex` (`^0.16.47`) to root lockfile dependencies so `npm ci` on fresh machines stays in exact sync with `package.json`.
-              - Moved `@cloudrumbles/indic-transliterate` (`^1.2.2`) to `optionalDependencies` in `package.json` so the offline Indic transliteration bridge works after `npm ci` without breaking installs on platforms without prebuilt native binaries.
-              - Pruned unused stale lockfile entries (`@indic-transliteration/sanscript`, `dagre`, `@types/dagre`, `sarvamai`).
-            - **Includes all `v0.1.2` features**: Teacher-Only Setup, Join School Edge, shareable Sync URL & Sync Key in Settings, Cloudflare 1-click deploy fixes, and ISO/IEC 18004 QR Versions 1–9.
+            - **Fixed School LAN Zero-Install Browser Mode on Released Builds**: Packaged installers (`.dmg`, `.exe`, `.msi`, `.AppImage`, `.deb`) now serve MCraft's compiled-in Tauri v2 frontend assets directly via `asset_resolver()` over School LAN (instead of failing with *"Build frontend assets (`npm run build`) to enable zero-install browser mode"* on Android phones and browsers).
+            - **Path-Traversal Protection & HTML Escaping**: Added `normalize_spa_asset_key` to block `..` / `\` traversal when serving SPA assets, and HTML-escaped fallback page output.
+            - **Includes all `v0.1.3` fixes**: Synced `package.json` ↔ `package-lock.json` (`katex`, optional `@cloudrumbles/indic-transliterate`), Teacher-Only Setup, Cloudflare Edge Join & Sync Key UI, and ISO/IEC 18004 QR Versions 1–9.
 
             ### Notes
             - Built without the optional external `deckcraft-cli` / `wordcraft-cli` PPTX/DOCX sidecars (installable optionally from Setup/Settings; native Rust Slide Studio IR, Prepare Notes, School LAN, Mobile UI, and Cloudflare Quick Tunnel work out of the box).

@@ -1010,38 +1010,76 @@ async fn handle_connection(
     let _ = stream.write_all(&resp).await;
 }
 
-fn serve_static_spa(state: &AppState, req_path: &str) -> Vec<u8> {
-    let Some(dist_dir) = resolve_dist_dir(state) else {
-        let html = format!(
-            "<!doctype html><html><body style=\"font-family:system-ui;background:#F7F5F0;color:#1C1917;padding:32px\"><h2>MCraft School LAN Server</h2><p>Host is active for <strong>{}</strong>. Build frontend assets (<code>npm run build</code>) to enable zero-install browser mode.</p></body></html>",
-            get_school_name(state)
-        );
-        return build_bytes_response(200, "OK", "text/html; charset=utf-8", html.as_bytes(), &[]);
-    };
+/// Normalizes a browser HTTP path to a safe Tauri `asset_resolver()` lookup key.
+/// Returns `None` if the path attempts directory traversal (`..` or `\`).
+pub(crate) fn normalize_spa_asset_key(req_path: &str) -> Option<String> {
+    let without_query = req_path
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .split('#')
+        .next()
+        .unwrap_or("");
+    let trimmed = without_query.trim_start_matches('/');
+    if trimmed.is_empty() {
+        return Some("index.html".to_string());
+    }
+    if trimmed.contains('\\') || trimmed.split('/').any(|seg| seg == "..") {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
 
-    let canon_root = match std::fs::canonicalize(&dist_dir) {
-        Ok(p) => p,
-        Err(_) => {
-            return json_response(500, "Internal Server Error", &json!({ "error": "Invalid dist dir" }), &[]);
+fn try_serve_embedded_asset(state: &AppState, req_path: &str) -> Option<Vec<u8>> {
+    let handle = state.app_handle.read().ok()?.clone()?;
+    let resolver = handle.asset_resolver();
+    let candidate = normalize_spa_asset_key(req_path).unwrap_or_else(|| "index.html".to_string());
+    let (resolved_key, asset) = resolver
+        .get(candidate.clone())
+        .map(|a| (candidate, a))
+        .or_else(|| resolver.get("index.html".to_string()).map(|a| ("index.html".to_string(), a)))?;
+    let mime = {
+        let by_ext = mime_type_for_path(Path::new(&resolved_key));
+        if by_ext != "application/octet-stream" {
+            by_ext.to_string()
+        } else if !asset.mime_type.is_empty() {
+            asset.mime_type
+        } else {
+            by_ext.to_string()
         }
     };
+    Some(build_bytes_response(200, "OK", &mime, &asset.bytes, &[]))
+}
 
-    let rel = req_path.trim_start_matches('/');
-    let candidate = if rel.is_empty() {
-        canon_root.join("index.html")
-    } else {
-        canon_root.join(rel)
-    };
-
-    let target = match std::fs::canonicalize(&candidate) {
-        Ok(p) if p.starts_with(&canon_root) && p.is_file() => p,
-        _ => canon_root.join("index.html"), // SPA history fallback
-    };
-
-    match std::fs::read(&target) {
-        Ok(bytes) => build_bytes_response(200, "OK", mime_type_for_path(&target), &bytes, &[]),
-        Err(_) => json_response(404, "Not Found", &json!({ "error": "Not found" }), &[]),
+fn serve_static_spa(state: &AppState, req_path: &str) -> Vec<u8> {
+    // 1. Prefer filesystem dist/ when available (dev mode / explicit override / unit tests).
+    if let Some(dist_dir) = resolve_dist_dir(state) {
+        if let Ok(canon_root) = std::fs::canonicalize(&dist_dir) {
+            let rel = normalize_spa_asset_key(req_path).unwrap_or_else(|| "index.html".to_string());
+            let candidate = canon_root.join(&rel);
+            let target = match std::fs::canonicalize(&candidate) {
+                Ok(p) if p.starts_with(&canon_root) && p.is_file() => p,
+                _ => canon_root.join("index.html"), // SPA history fallback
+            };
+            if let Ok(bytes) = std::fs::read(&target) {
+                return build_bytes_response(200, "OK", mime_type_for_path(&target), &bytes, &[]);
+            }
+        }
     }
+
+    // 2. Serve compiled-in Tauri v2 frontend assets (works in .dmg, .exe, .msi, .AppImage, .deb).
+    if let Some(embedded) = try_serve_embedded_asset(state, req_path) {
+        return embedded;
+    }
+
+    let safe_school = get_school_name(state)
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let html = format!(
+        "<!doctype html><html><body style=\"font-family:system-ui;background:#F7F5F0;color:#1C1917;padding:32px\"><h2>MCraft School LAN Server</h2><p>Host is active for <strong>{safe_school}</strong>. Frontend assets could not be found in this build.</p></body></html>"
+    );
+    build_bytes_response(200, "OK", "text/html; charset=utf-8", html.as_bytes(), &[])
 }
 
 async fn spawn_udp_discovery_beacon(state: AppState, mut shutdown_rx: watch::Receiver<bool>) {
@@ -1728,5 +1766,22 @@ mod tests {
 
         stop_school_lan_host(&state);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_normalize_spa_asset_key() {
+        assert_eq!(normalize_spa_asset_key("/"), Some("index.html".into()));
+        assert_eq!(normalize_spa_asset_key(""), Some("index.html".into()));
+        assert_eq!(
+            normalize_spa_asset_key("/assets/index-abc123.js?v=1"),
+            Some("assets/index-abc123.js".into())
+        );
+        assert_eq!(
+            normalize_spa_asset_key("/students/123#notes"),
+            Some("students/123".into())
+        );
+        assert_eq!(normalize_spa_asset_key("/../etc/passwd"), None);
+        assert_eq!(normalize_spa_asset_key("/assets/../../secret"), None);
+        assert_eq!(normalize_spa_asset_key("/assets\\win.js"), None);
     }
 }

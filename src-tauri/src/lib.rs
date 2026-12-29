@@ -23,7 +23,11 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("mcraft"));
             let vault_root = app_data.join("mcraft");
             let state = AppState::new(vault_root);
-            // Resolve built frontend dist/ directory for zero-install LAN browser clients.
+            // Store AppHandle so School LAN Host can serve Tauri's embedded frontend assets in release builds.
+            if let Ok(mut guard) = state.app_handle.write() {
+                *guard = Some(app.handle().clone());
+            }
+            // Resolve built frontend dist/ directory for zero-install LAN browser clients (dev/override).
             let mut dist_candidates = vec![
                 std::path::PathBuf::from("dist"),
                 std::path::PathBuf::from("../dist"),

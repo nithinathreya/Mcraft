@@ -224,6 +224,8 @@ pub struct AppState {
     pub lan_client: Arc<RwLock<LanClientConnection>>,
     /// Resolved path to the built React `dist/` folder for zero-install browser LAN clients.
     pub frontend_dist_path: Arc<RwLock<Option<PathBuf>>>,
+    /// Tauri AppHandle for serving embedded production frontend assets over School LAN.
+    pub app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
 }
 
 impl AppState {
@@ -241,6 +243,7 @@ impl AppState {
             )),
             lan_client: Arc::new(RwLock::new(LanClientConnection::default())),
             frontend_dist_path: Arc::new(RwLock::new(None)),
+            app_handle: Arc::new(RwLock::new(None)),
         }
     }
 
