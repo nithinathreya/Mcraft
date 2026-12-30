@@ -19,6 +19,16 @@ pub struct QuizSessionQuestion {
     /// Effective correct option indices remapped to the displayed order.
     pub correct_option_indices: Vec<usize>,
     pub explanation: Option<String>,
+    #[serde(default)]
+    pub ncert_lo_code: Option<String>,
+    #[serde(default)]
+    pub numerical_answer: Option<f64>,
+    #[serde(default)]
+    pub numerical_tolerance: Option<f64>,
+    #[serde(default)]
+    pub secondary_stem: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,7 +45,11 @@ pub struct QuizSession {
 pub struct QuizAnswerSubmission {
     pub question_id: String,
     /// Selected option indices in the *displayed* order for the given `seed`.
+    #[serde(default)]
     pub selected_indices: Vec<usize>,
+    /// Free-text or numerical answer (for `numerical` / `short_answer` items).
+    #[serde(default)]
+    pub text_answer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,6 +187,11 @@ pub fn build_quiz_session(
             option_order,
             correct_option_indices: remapped_correct,
             explanation: q.explanation.clone(),
+            ncert_lo_code: q.ncert_lo_code.clone(),
+            numerical_answer: q.numerical_answer,
+            numerical_tolerance: q.numerical_tolerance,
+            secondary_stem: q.secondary_stem.clone(),
+            tags: q.tags.clone(),
         });
     }
 
@@ -207,9 +226,8 @@ pub fn score_quiz_attempt(
     let neg_ratio = session.config.negative_mark_ratio.max(0.0);
 
     for q in &session.questions {
-        let selected_set: BTreeSet<usize> = answers
-            .iter()
-            .find(|a| a.question_id == q.question_id)
+        let sub_opt = answers.iter().find(|a| a.question_id == q.question_id);
+        let selected_set: BTreeSet<usize> = sub_opt
             .map(|a| {
                 a.selected_indices
                     .iter()
@@ -218,9 +236,44 @@ pub fn score_quiz_attempt(
                     .collect()
             })
             .unwrap_or_default();
+        let text_ans = sub_opt
+            .and_then(|a| a.text_answer.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let correct_set: BTreeSet<usize> = q.correct_option_indices.iter().copied().collect();
 
-        let (status, earned) = if selected_set.is_empty() {
+        let (status, earned) = if q.question_type == "numerical" {
+            match (text_ans, q.numerical_answer) {
+                (None, _) => {
+                    unanswered_count += 1;
+                    missed_question_ids.push(q.question_id.clone());
+                    ("unanswered".to_string(), 0.0)
+                }
+                (Some(_), None) => {
+                    unanswered_count += 1;
+                    ("unanswered".to_string(), 0.0)
+                }
+                (Some(raw), Some(target)) => {
+                    let tol = q.numerical_tolerance.unwrap_or(0.01).max(0.0);
+                    match raw.parse::<f64>() {
+                        Ok(val) if val.is_finite() && (val - target).abs() <= tol => {
+                            correct_count += 1;
+                            ("correct".to_string(), round2(q.marks))
+                        }
+                        _ => {
+                            wrong_count += 1;
+                            missed_question_ids.push(q.question_id.clone());
+                            let score = if neg_ratio > 0.0 {
+                                -(q.marks * neg_ratio)
+                            } else {
+                                0.0
+                            };
+                            ("wrong".to_string(), round2(score))
+                        }
+                    }
+                }
+            }
+        } else if selected_set.is_empty() {
             unanswered_count += 1;
             missed_question_ids.push(q.question_id.clone());
             ("unanswered".to_string(), 0.0)
@@ -393,6 +446,7 @@ mod tests {
             &[QuizAnswerSubmission {
                 question_id: "q1".into(),
                 selected_indices: vec![0, 1],
+                text_answer: None,
             }],
         );
         assert_eq!(partial.earned_marks, 2.0);
@@ -405,11 +459,45 @@ mod tests {
             &[QuizAnswerSubmission {
                 question_id: "q1".into(),
                 selected_indices: vec![0, 1, 3],
+                text_answer: None,
             }],
         );
         assert_eq!(zeroed.earned_marks, 0.0);
         assert_eq!(zeroed.percentage, 0.0);
         assert_eq!(zeroed.wrong_count, 1);
+    }
+
+    #[test]
+    fn test_numerical_question_scoring_with_tolerance() {
+        let mut q = mk_mcq("qn1", "numerical", 2.0, vec![], vec![]);
+        q.1.numerical_answer = Some(3.14);
+        q.1.numerical_tolerance = Some(0.02);
+        let cfg = QuizRuntimeConfig {
+            negative_mark_ratio: 0.25,
+            ..Default::default()
+        };
+        let session = build_quiz_session("tnum", "Num Test", &[q], &cfg, 1);
+        let ok = score_quiz_attempt(
+            &session,
+            &[QuizAnswerSubmission {
+                question_id: "qn1".into(),
+                selected_indices: vec![],
+                text_answer: Some("3.15".into()),
+            }],
+        );
+        assert_eq!(ok.correct_count, 1);
+        assert_eq!(ok.earned_marks, 2.0);
+
+        let bad = score_quiz_attempt(
+            &session,
+            &[QuizAnswerSubmission {
+                question_id: "qn1".into(),
+                selected_indices: vec![],
+                text_answer: Some("3.50".into()),
+            }],
+        );
+        assert_eq!(bad.wrong_count, 1);
+        assert_eq!(bad.earned_marks, -0.5);
     }
 
     #[test]
@@ -430,10 +518,12 @@ mod tests {
                 QuizAnswerSubmission {
                     question_id: "q1".into(),
                     selected_indices: vec![1], // +4
+                    text_answer: None,
                 },
                 QuizAnswerSubmission {
                     question_id: "q2".into(),
                     selected_indices: vec![0], // -1
+                    text_answer: None,
                 },
             ],
         );

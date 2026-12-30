@@ -267,3 +267,12 @@ export function buildQrSvgPath(matrix: boolean[][]): string {
   }
   return parts.join("");
 }
+
+/** Convenience wrapper returning a complete standalone SVG string with 4-module quiet zone. */
+export function generateLocalQrSvg(text: string, size = 160): string {
+  const matrix = generateQrMatrix(text);
+  const quiet = 4;
+  const total = matrix.length + quiet * 2;
+  const d = buildQrSvgPath(matrix);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${size}" height="${size}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#FFFFFF"/><g transform="translate(${quiet},${quiet})"><path d="${d}" fill="#1C1917"/></g></svg>`;
+}

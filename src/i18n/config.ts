@@ -33,6 +33,21 @@ const en = {
     save: "Save",
     refresh: "Refresh Feeds",
   },
+  sunbird: {
+    taxonomy: "Dual Taxonomy",
+    dialQr: "DIAL QR",
+    printQrSheet: "Print QR Sheet",
+    collections: "Collections",
+    batches: "Batches",
+    passbook: "Learner Passbook",
+    qumlImport: "Import QuML JSON",
+    qumlExport: "Export QuML JSON",
+    schoolPrograms: "School Programs",
+    contentReview: "Content Review",
+    studyBot: "Study Bot",
+    localTelemetry: "Local Telemetry",
+    signingKey: "School Signing Key",
+  },
 };
 
 const hi = {

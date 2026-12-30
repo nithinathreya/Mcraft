@@ -116,3 +116,24 @@ pub async fn execute_ai_action(
         output_text,
     })
 }
+
+/// Optional fallback hook for deterministic Study Bot flows when local Ollama is explicitly enabled.
+pub async fn run_bot_fallback_if_enabled(
+    settings: &AiSettings,
+    user_query: &str,
+) -> Option<String> {
+    if !settings.enabled || user_query.trim().is_empty() {
+        return None;
+    }
+    let req = AiActionRequest {
+        action: "study_bot_fallback".into(),
+        class_id: None,
+        input_text: user_query.to_string(),
+        target_language: None,
+    };
+    execute_ai_action(settings, &req)
+        .await
+        .ok()
+        .map(|r| r.output_text)
+        .filter(|s| !s.trim().is_empty())
+}

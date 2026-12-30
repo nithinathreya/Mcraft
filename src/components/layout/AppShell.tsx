@@ -34,6 +34,7 @@ import {
   Menu,
   X,
   MoreHorizontal,
+  Bot,
 } from "lucide-react";
 import { useAppStore, ModuleId } from "@/store/appStore";
 import { SUPPORTED_LANGUAGES } from "@/i18n/languages";
@@ -47,6 +48,7 @@ import {
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import { startLanSyncListener } from "@/lib/lanSyncEvents";
 import { useViewport } from "@/hooks/useViewport";
+import { StudyBotDrawer } from "@/components/common/StudyBotDrawer";
 
 const CommandPalette = lazy(() =>
   import("./CommandPalette").then((m) => ({ default: m.CommandPalette }))
@@ -107,6 +109,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [tabletRailExpanded, setTabletRailExpanded] = useState(false);
+  const [studyBotOpen, setStudyBotOpen] = useState(false);
   const { isMobile, isTablet } = useViewport();
   const isLanClient = transportMode !== "local_tauri";
   const canViewEoms = hasPermission(activeSession, "view_eoms");
@@ -268,7 +271,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </button>
 
         {/* Right Controls: School Wi-Fi Pill, Audit, Language (22+ English), Theme, Profile Switcher, Lock */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           {!isLanClient && lanHost?.running && (
             <button
               type="button"
@@ -316,11 +319,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 setEomsActiveTab("audit");
                 setActiveModule("eoms");
               }}
-              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              className="hidden h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] sm:inline-flex"
               title="Open ISO 21001 Audit & Compliance Center"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-              <span className="hidden sm:inline">Audit</span>
+              <span>Audit</span>
             </button>
           )}
 
@@ -331,7 +334,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               aria-haspopup="listbox"
               aria-expanded={langMenuOpen}
               onClick={() => setLangMenuOpen((o) => !o)}
-              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] sm:gap-1.5 sm:px-2.5"
             >
               <span className="hidden md:inline">
                 {SUPPORTED_LANGUAGES.find((l) => l.code === language)?.nativeName ?? language.toUpperCase()}
@@ -340,7 +343,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 {language.toUpperCase()}
               </span>
               <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${
+                className={`hidden h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform sm:inline ${
                   langMenuOpen ? "rotate-180" : ""
                 }`}
               />
@@ -386,6 +389,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
 
           <button
+            type="button"
+            onClick={() => setStudyBotOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40 hover:bg-[var(--accent-subtle)] hover:text-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] sm:px-2.5"
+            title="Offline Study & FAQ Bot"
+            aria-label="Open Study Bot"
+          >
+            <Bot className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span className="hidden sm:inline">Study Bot</span>
+          </button>
+
+          <button
             onClick={toggleTheme}
             className="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
             title="Toggle Light / Dark Mode"
@@ -400,7 +414,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 aria-haspopup="menu"
                 aria-expanded={profileMenuOpen}
                 onClick={() => setProfileMenuOpen((o) => !o)}
-                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] sm:gap-1.5 sm:px-2"
               >
                 <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[9px] font-bold text-[var(--text-on-accent)]">
                   {getInitials(activeSession.display_name)}
@@ -417,7 +431,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 >
                   {ROLE_META[activeSession.role]?.shortLabel ?? activeSession.role}
                 </span>
-                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                <ChevronDown className="hidden h-3 w-3 shrink-0 text-[var(--text-muted)] sm:inline" />
               </button>
               {profileMenuOpen && (
                 <>
@@ -790,6 +804,19 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           <CommandPalette />
         </Suspense>
       )}
+
+      <StudyBotDrawer
+        open={studyBotOpen}
+        onClose={() => setStudyBotOpen(false)}
+        onOpenDialResult={(entityType) => {
+          if (entityType.includes("ncert")) setActiveModule("ncert-hub");
+          else if (entityType === "exam_paper") setActiveModule("exam-prep");
+          else if (entityType === "note") setActiveModule("prepare-notes");
+          else if (entityType === "slide_deck") setActiveModule("slideshow");
+          else if (entityType === "collection") setActiveModule("courses");
+          setStudyBotOpen(false);
+        }}
+      />
     </div>
   );
 };

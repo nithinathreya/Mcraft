@@ -38,7 +38,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { useAppStore } from "@/store/appStore";
-import { buildQrSvgPath, generateQrMatrix } from "@/lib/localQrSvg";
+import { buildQrSvgPath, generateLocalQrSvg, generateQrMatrix } from "@/lib/localQrSvg";
 import { callIpc, getTransportMode } from "@/lib/tauriApi";
 
 const SAMPLE_SESSION = {
@@ -182,6 +182,11 @@ describe("School LAN Transport Layer & Zero-PII Guarantees", () => {
     expect(matrix[3][3]).toBe(true);
     const svgPath = buildQrSvgPath(matrix);
     expect(svgPath.length).toBeGreaterThan(100);
+
+    const dialSvg = generateLocalQrSvg("mcraft://dial/MC-CB10-SCI-4F9A", 180);
+    expect(dialSvg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+    expect(dialSvg).toContain('width="180" height="180"');
+    expect(dialSvg).toContain('<path d="M');
   });
 
   it("encodes a full 152-char Cloudflare .ics calendar URL in QR Version 7 without truncation", () => {

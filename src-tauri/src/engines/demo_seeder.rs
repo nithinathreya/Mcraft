@@ -87,6 +87,15 @@ const DEMO_TABLES: &[Table] = &[
     Table::BadgeRules,
     Table::InterventionLogs,
     Table::ScormPackages,
+    Table::TaxonomyMappings,
+    Table::DialCodes,
+    Table::ContentCollections,
+    Table::CourseBatches,
+    Table::IssuedCredentials,
+    Table::MlPrograms,
+    Table::MlProjects,
+    Table::MlObservationsSurveys,
+    Table::SourcingReviews,
 ];
 
 fn mk_q(
@@ -444,6 +453,42 @@ pub fn seed_full_demo_dataset(pool: &DbPool, vault_root: &Path) -> Result<DemoSe
         ("demo_q_01", mk_q("mcq_single", "SCI", "demo_qbank_sci", "What gas is released during photosynthesis?", vec!["CO2", "Oxygen", "Nitrogen", "Argon"], vec![1], 1.0, None, Some("kn"), Some("ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆಯ ಸಮಯದಲ್ಲಿ ಬಿಡುಗಡೆಯಾಗುವ ಅನಿಲ ಯಾವುದು?"))),
         ("demo_q_02", mk_q("mcq_multi", "MATH", "demo_qbank_math", "Select all prime numbers less than 6:", vec!["2", "3", "4", "5"], vec![0, 1, 3], 3.0, None, Some("hi"), Some("6 से कम सभी अभाज्य संख्याएँ चुनिए:"))),
         ("demo_q_03", mk_q("mcq_single", "CS", "demo_qbank_sci", "What does this Python snippet print?", vec!["6", "8", "9", "12"], vec![1], 2.0, Some("print(2 ** 3)"), None, None)),
+        ("demo_q_04", {
+            let mut q = mk_q(
+                "mcq_single",
+                "MATH",
+                "demo_qbank_math",
+                "Solve the quadratic equation $x^2 - 5x + 6 = 0$ using $$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$",
+                vec!["$x = 2, 3$", "$x = -2, -3$", "$x = 1, 6$", "$x = 0, 5$"],
+                vec![0],
+                3.0,
+                None,
+                Some("hi"),
+                Some("द्विघात समीकरण $x^2 - 5x + 6 = 0$ के मूल ज्ञात कीजिए।"),
+            );
+            q.explanation = Some("Factoring gives $(x-2)(x-3) = 0 \\implies x = 2, 3$.".into());
+            q.ncert_lo_code = Some("M1004".into());
+            q
+        }),
+        ("demo_q_05", {
+            let mut q = mk_q(
+                "numerical",
+                "PHY",
+                "demo_qbank_sci",
+                "By Ohm's Law $V = I \\cdot R$, find the voltage (in V) when $I = 2.5\\text{ A}$ and $R = 4\\,\\Omega$.",
+                vec![],
+                vec![],
+                2.0,
+                None,
+                None,
+                None,
+            );
+            q.numerical_answer = Some(10.0);
+            q.numerical_tolerance = Some(0.05);
+            q.answer_key = "10".into();
+            q.explanation = Some("$V = 2.5 \\times 4 = 10\\text{ V}$.".into());
+            q
+        }),
     ];
     for (id, q) in &qs {
         upsert_json(pool, Table::Questions, id, 1, q)?;
@@ -451,19 +496,29 @@ pub fn seed_full_demo_dataset(pool: &DbPool, vault_root: &Path) -> Result<DemoSe
     track("questions", qs.len());
 
     upsert_json(pool, Table::TestsExams, "demo_exam_1", 1, &TestExamPayload {
-        title: "Class 10-A • CBSE Unit Test 1".into(),
+        title: "Class 10-A • CBSE Unit Test 1 (KaTeX + Indic)".into(),
         class_id: "demo_cls_10_a".into(), subject_code: "SCI".into(),
-        exam_date: "2026-12-28".into(), duration_minutes: 45, max_marks: 6.0, status: "published".into(),
+        exam_date: "2026-12-28".into(), duration_minutes: 45, max_marks: 11.0, status: "published".into(),
         instructions: vec!["Read all questions carefully.".into()],
         sections: vec![TestSection {
-            name: "Section A".into(), description: "Objective".into(),
-            question_ids: vec!["demo_q_01".into(), "demo_q_02".into(), "demo_q_03".into()],
+            name: "Section A".into(), description: "Objective + KaTeX + Numerical".into(),
+            question_ids: vec![
+                "demo_q_01".into(),
+                "demo_q_02".into(),
+                "demo_q_03".into(),
+                "demo_q_04".into(),
+                "demo_q_05".into(),
+            ],
         }],
         quiz_config: QuizRuntimeConfig {
             total_time_seconds: 900, questions_to_pick: None,
             shuffle_questions: true, shuffle_options: true,
             instant_feedback: true, allow_partial_credit: true,
             zero_on_wrong_multi: true, negative_mark_ratio: 0.0, pass_percentage: 33.0,
+            mode: "practice".into(),
+            show_hints: true,
+            show_solutions: "after_submit".into(),
+            ..Default::default()
         },
     })?;
     track("tests_exams", 1);
@@ -574,9 +629,9 @@ pub fn seed_full_demo_dataset(pool: &DbPool, vault_root: &Path) -> Result<DemoSe
         track("eoms_planning_items", 4);
 
         for (i, (tid, hrs, qual)) in [
-            ("demo_tch_math", 52.0, "M.Sc, B.Ed, CTET"),
-            ("demo_tch_sci", 44.0, "M.Sc, B.Ed, KARTET"),
-            ("demo_tch_eng", 36.0, "M.A, B.Ed"),
+            ("demo_tch_01", 52.0, "M.Sc, B.Ed, CTET"),
+            ("demo_tch_02", 44.0, "M.Sc, B.Ed, KARTET"),
+            ("demo_tch_06", 36.0, "M.A, B.Ed"),
         ].iter().enumerate() {
             ins("educator_competencies", &format!("demo_cpd_{}", i + 1), serde_json::json!({
                 "teacher_id": tid, "record_type": "cpd_training", "academic_year": "2026-27",
@@ -670,6 +725,240 @@ pub fn seed_full_demo_dataset(pool: &DbPool, vault_root: &Path) -> Result<DemoSe
         track("eoms_management_reviews", 1);
     }
 
+    // 8.8. Sunbird ED Indian Education Standards (Schema V21) Realistic Demo Data
+    {
+        use crate::domain::sunbird::*;
+        use crate::engines::credentials_signer::sign_credential_with_pool;
+
+        // Dual Framework Taxonomy Mappings (NCERT -> CBSE + State Boards)
+        upsert_json(pool, Table::TaxonomyMappings, "demo_tax_1", 1, &TaxonomyMappingPayload {
+            entity_type: "collection".into(),
+            entity_id: "demo_col_sci_10".into(),
+            primary_category: "Course".into(),
+            additional_categories: vec!["Revision Guide".into()],
+            audience_type: "student".into(),
+            program_tags: vec!["Board Exam 2027".into(), "NEP 2020".into()],
+            learning_outcomes: vec!["SC1001".into(), "SC1004".into()],
+            organisational_framework: FrameworkRef {
+                board: "NCERT".into(), medium: "English".into(), grade: "10".into(), subject: "Science".into(),
+            },
+            target_frameworks: vec![
+                FrameworkRef { board: "CBSE".into(), medium: "English".into(), grade: "10".into(), subject: "Science".into() },
+                FrameworkRef { board: "KA_KSEAB".into(), medium: "Kannada".into(), grade: "10".into(), subject: "Science".into() },
+            ],
+        })?;
+        upsert_json(pool, Table::TaxonomyMappings, "demo_tax_2", 1, &TaxonomyMappingPayload {
+            entity_type: "collection".into(),
+            entity_id: "demo_col_cpd_26".into(),
+            primary_category: "Teacher CPD".into(),
+            additional_categories: vec!["Lesson Plan".into()],
+            audience_type: "teacher".into(),
+            program_tags: vec!["NISHTHA".into(), "50h CPD".into()],
+            learning_outcomes: vec!["CPD-FLN-01".into()],
+            organisational_framework: FrameworkRef {
+                board: "NCERT".into(), medium: "English".into(), grade: "All".into(), subject: "Pedagogy".into(),
+            },
+            target_frameworks: vec![
+                FrameworkRef { board: "CBSE".into(), medium: "English".into(), grade: "10".into(), subject: "General".into() },
+                FrameworkRef { board: "TN_SCERT".into(), medium: "Tamil".into(), grade: "10".into(), subject: "General".into() },
+            ],
+        })?;
+        track("taxonomy_mappings", 2);
+
+        // Phygital DIAL QR Codes
+        upsert_json(pool, Table::DialCodes, "demo_dial_1", 1, &DialCodePayload {
+            code: "MC-CB10-SCI-4F9A".into(),
+            target_entity_type: "collection".into(),
+            target_entity_id: "demo_col_sci_10".into(),
+            label: "Class 10 Science — Term 1 Course".into(),
+            board_code: Some("CBSE".into()), grade: Some("10".into()), subject_code: Some("SCI".into()),
+            status: "active".into(), scan_count: 14, last_scanned_at: Some(Utc::now().to_rfc3339()),
+        })?;
+        upsert_json(pool, Table::DialCodes, "demo_dial_2", 1, &DialCodePayload {
+            code: "MC-NC10-MAT-7K3M".into(),
+            target_entity_type: "exam_paper".into(),
+            target_entity_id: "demo_exam_1".into(),
+            label: "Class 10-A CBSE Unit Test 1 (KaTeX)".into(),
+            board_code: Some("NCERT".into()), grade: Some("10".into()), subject_code: Some("MATH".into()),
+            status: "active".into(), scan_count: 9, last_scanned_at: Some(Utc::now().to_rfc3339()),
+        })?;
+        track("dial_codes", 2);
+
+        // Organised Collections (Textbook + Trackable Course + Trackable NEP 50h CPD)
+        upsert_json(pool, Table::ContentCollections, "demo_col_tb_10", 1, &ContentCollectionPayload {
+            title: "NCERT Class 10 Science eTextbook".into(),
+            description: "Non-trackable reference textbook linked via DIAL QR.".into(),
+            collection_kind: "textbook".into(), is_trackable: false, review_status: "published".into(),
+            owner_id: "demo_tch_02".into(), board_code: Some("NCERT".into()), grade_level: Some("10".into()),
+            subject_code: Some("SCI".into()), estimated_hours: 20.0,
+            nodes: vec![CollectionNode {
+                id: "demo_u1".into(), title: "Unit 1: Chemical Substances".into(), node_kind: "unit".into(),
+                asset_type: None, asset_id: None, description: None, dial_code: Some("MC-CB10-SCI-4F9A".into()),
+                sort_order: 1, children: vec![],
+            }],
+        })?;
+        upsert_json(pool, Table::ContentCollections, "demo_col_sci_10", 1, &ContentCollectionPayload {
+            title: "Class 10 Science Term 1 Mastery".into(),
+            description: "Trackable cohort course with completion & merit certificates.".into(),
+            collection_kind: "course".into(), is_trackable: true, review_status: "published".into(),
+            owner_id: "demo_tch_02".into(), board_code: Some("CBSE".into()), grade_level: Some("10".into()),
+            subject_code: Some("SCI".into()), estimated_hours: 12.0,
+            nodes: vec![CollectionNode {
+                id: "demo_u_ohm".into(), title: "Electricity & Ohm's Law".into(), node_kind: "chapter".into(),
+                asset_type: Some("test".into()), asset_id: Some("demo_exam_1".into()), description: None,
+                dial_code: None, sort_order: 1, children: vec![],
+            }],
+        })?;
+        upsert_json(pool, Table::ContentCollections, "demo_col_cpd_26", 1, &ContentCollectionPayload {
+            title: "NEP 2020 Competency Assessment CPD".into(),
+            description: "Auto-logs 6 hours into educator_competencies on batch completion.".into(),
+            collection_kind: "cpd_training".into(), is_trackable: true, review_status: "published".into(),
+            owner_id: "demo_prof_principal".into(), board_code: Some("CBSE".into()), grade_level: Some("All".into()),
+            subject_code: Some("CPD".into()), estimated_hours: 6.0,
+            nodes: vec![],
+        })?;
+        track("content_collections", 3);
+
+        // Course Batches (Student Cohort + Teacher CPD Cohort)
+        upsert_json(pool, Table::CourseBatches, "demo_bat_sci_10", 1, &CourseBatchPayload {
+            collection_id: "demo_col_sci_10".into(),
+            name: "10-A Science Term 1 Cohort".into(),
+            enrollment_type: "open".into(), status: "open".into(),
+            start_date: "2026-06-01".into(), end_date: "2026-12-31".into(),
+            mentor_ids: vec!["demo_tch_02".into()], academic_year: "2026-27".into(),
+            completion_rule: BatchRule { min_progress_percent: 100.0, min_score_percent: None, auto_issue_credential: true },
+            merit_rule: Some(BatchRule { min_progress_percent: 100.0, min_score_percent: Some(75.0), auto_issue_credential: true }),
+            learners: vec![
+                BatchLearnerProgress { learner_id: "demo_stu_10_01".into(), learner_type: "student".into(), learner_name: "Aarav Sharma".into(), progress_percent: 100.0, best_score_percent: Some(88.0), completed: false, merit_qualified: false, cpd_hours_logged: false, updated_at: None },
+                BatchLearnerProgress { learner_id: "demo_stu_10_02".into(), learner_type: "student".into(), learner_name: "Ananya Rao".into(), progress_percent: 100.0, best_score_percent: Some(64.0), completed: false, merit_qualified: false, cpd_hours_logged: false, updated_at: None },
+                BatchLearnerProgress { learner_id: "demo_stu_10_03".into(), learner_type: "student".into(), learner_name: "Karthik Gowda".into(), progress_percent: 55.0, best_score_percent: Some(50.0), completed: false, merit_qualified: false, cpd_hours_logged: false, updated_at: None },
+            ],
+        })?;
+        upsert_json(pool, Table::CourseBatches, "demo_bat_cpd_26", 1, &CourseBatchPayload {
+            collection_id: "demo_col_cpd_26".into(),
+            name: "Faculty NEP 2020 CPD Cohort".into(),
+            enrollment_type: "invite_only".into(), status: "open".into(),
+            start_date: "2026-07-01".into(), end_date: "2027-03-31".into(),
+            mentor_ids: vec!["demo_prof_principal".into()], academic_year: "2026-27".into(),
+            completion_rule: BatchRule { min_progress_percent: 100.0, min_score_percent: None, auto_issue_credential: true },
+            merit_rule: None,
+            learners: vec![
+                BatchLearnerProgress { learner_id: "demo_tch_02".into(), learner_type: "teacher".into(), learner_name: "Prof. Rajesh Kulkarni".into(), progress_percent: 100.0, best_score_percent: Some(92.0), completed: false, merit_qualified: false, cpd_hours_logged: false, updated_at: None },
+                BatchLearnerProgress { learner_id: "demo_tch_06".into(), learner_type: "teacher".into(), learner_name: "Mr. Vivek Verma".into(), progress_percent: 100.0, best_score_percent: Some(85.0), completed: false, merit_qualified: false, cpd_hours_logged: false, updated_at: None },
+            ],
+        })?;
+        track("course_batches", 2);
+
+        // Cryptographically signed Ed25519 Demo Merit Certificate
+        let demo_cred = sign_credential_with_pool(
+            pool,
+            "MC-MRT-VB10-2026",
+            "merit",
+            "student",
+            "demo_stu_10_01",
+            "Aarav Sharma",
+            "Vidya Bharati Public School, Mysuru",
+            "Class 10 Science Term 1 Mastery",
+            "Achieved merit distinction in CBSE competency assessment",
+            Some("demo_bat_sci_10".into()),
+            Some("demo_col_sci_10".into()),
+            Some(88.0),
+            None,
+        )?;
+        upsert_json(pool, Table::IssuedCredentials, "demo_cred_merit_1", 1, &demo_cred)?;
+        track("issued_credentials", 1);
+
+        // Manage Learn: Programs, Observation, Project & Survey
+        upsert_json(pool, Table::MlPrograms, "demo_mlp_sqaaf", 1, &MlProgramPayload {
+            program_code: "SQAAF-2026".into(),
+            title: "CBSE SQAAF Pedagogical Excellence".into(),
+            description: "Term-long classroom observation & coaching initiative.".into(),
+            category: "SQAAF".into(), status: "active".into(),
+            start_date: "2026-04-01".into(), end_date: "2027-03-31".into(),
+            coordinator_id: Some("demo_prof_principal".into()),
+            target_roles: vec!["teacher".into(), "hod".into()],
+            tags: vec!["SQAAF".into(), "NEP 2020".into()],
+        })?;
+        track("ml_programs", 1);
+
+        upsert_json(pool, Table::MlObservationsSurveys, "demo_mlo_obs_1", 1, &MlObservationSurveyPayload {
+            entry_kind: "observation".into(),
+            program_id: Some("demo_mlp_sqaaf".into()),
+            title: "Class 10-A Quadratic Equations Walkthrough".into(),
+            form_key: Some("classroom_observation_v1".into()),
+            observer_id: Some("demo_prof_principal".into()),
+            subject_teacher_id: Some("demo_tch_01".into()),
+            subject_teacher_name: Some("Dr. Kavitha Rao".into()),
+            class_id: Some("demo_cls_10_a".into()),
+            has_rubric: true, rubric_id: None, rubric_score_pct: Some(72.0), rubric_band: Some("Progressing".into()),
+            responses: serde_json::json!({ "lesson_objective_clarity": 3, "student_engagement": 4, "inclusive_support": true, "followup_needed": "yes" }),
+            flagged_items: vec!["Add bilingual visual scaffold for quadratic roots".into()],
+            escalated_capa_id: None, linked_project_id: Some("demo_mlj_1".into()), status: "submitted".into(),
+        })?;
+        upsert_json(pool, Table::MlObservationsSurveys, "demo_mlo_surv_1", 1, &MlObservationSurveyPayload {
+            entry_kind: "survey".into(),
+            program_id: Some("demo_mlp_sqaaf".into()),
+            title: "Term 1 Parent Pulse Check-in".into(),
+            form_key: Some("parent_pulse_survey_v1".into()),
+            observer_id: None, subject_teacher_id: None, subject_teacher_name: None, class_id: Some("demo_cls_10_a".into()),
+            has_rubric: false, rubric_id: None, rubric_score_pct: None, rubric_band: None,
+            responses: serde_json::json!({ "communication_rating": 5, "safety_comfort": 4, "suggestion": "Share weekly DIAL QR sheets before exams." }),
+            flagged_items: vec![], escalated_capa_id: None, linked_project_id: None, status: "submitted".into(),
+        })?;
+        track("ml_observations_surveys", 2);
+
+        upsert_json(pool, Table::MlProjects, "demo_mlj_1", 1, &MlProjectPayload {
+            program_id: Some("demo_mlp_sqaaf".into()),
+            linked_observation_id: Some("demo_mlo_obs_1".into()),
+            linked_capa_id: None,
+            title: "Bilingual Math Visual Aid Project".into(),
+            objective: "Raise Class 10 quadratic equations mastery above 85%.".into(),
+            owner_id: "demo_tch_01".into(), owner_name: Some("Dr. Kavitha Rao".into()),
+            status: "in_progress".into(), due_date: Some("2027-01-31".into()),
+            tasks: vec![MlProjectTask {
+                id: "demo_task_1".into(), title: "Print A4 DIAL QR revision sticker sheet".into(),
+                status: "done".into(), due_date: Some("2027-01-10".into()),
+                evidence_note: Some("Distributed to Class 10-A".into()), evidence_ref: None,
+            }],
+        })?;
+        track("ml_projects", 1);
+
+        // CoKreat 2-Level Asset Sourcing Review Queue
+        upsert_json(pool, Table::SourcingReviews, "demo_rev_1", 1, &SourcingReviewPayload {
+            entity_type: "collection".into(), entity_id: "demo_col_sci_10".into(),
+            title: "Class 10 Electricity Revision Worksheet".into(), stage: "dept_review".into(),
+            contributor_id: "demo_tch_02".into(), contributor_name: "Prof. Rajesh Kulkarni".into(),
+            reviewer_id: Some("demo_prof_principal".into()), department: Some("Science".into()),
+            history: vec![SourcingReviewNote {
+                actor_id: "demo_tch_02".into(), actor_name: "Prof. Rajesh Kulkarni".into(),
+                actor_role: "subject_teacher".into(), from_stage: "draft".into(), to_stage: "submitted".into(),
+                comment: "Includes KaTeX numericals and bilingual Kannada hints.".into(), at: Utc::now().to_rfc3339(),
+            }],
+        })?;
+        track("sourcing_reviews", 1);
+
+        // Local DPDP-Compliant Telemetry seed events
+        let _ = crate::commands::sunbird_cmd::log_telemetry_internal(
+            pool,
+            "demo_stu_10_01",
+            &TelemetryEventInput {
+                eid: "ASSESS".into(), module_id: "classroom_wifi".into(),
+                object_type: Some("quiz".into()), object_id: Some("demo_exam_1".into()),
+                duration_ms: 420_000, edata: serde_json::json!({ "percentage": 88.0, "passed": true }),
+            },
+        );
+        let _ = crate::commands::sunbird_cmd::log_telemetry_internal(
+            pool,
+            "demo_tch_01",
+            &TelemetryEventInput {
+                eid: "INTERACT".into(), module_id: "ncert_hub".into(),
+                object_type: Some("dial_qr".into()), object_id: Some("MC-CB10-SCI-4F9A".into()),
+                duration_ms: 15_000, edata: serde_json::json!({ "action": "sheet_printed" }),
+            },
+        );
+        track("telemetry_events", 2);
+    }
+
     // 9. Synthetic Sample PDF inside vault/demo/
     let demo_dir = vault_root.join("vault").join("demo");
     std::fs::create_dir_all(&demo_dir)?;
@@ -740,4 +1029,131 @@ pub fn clear_demo_dataset(pool: &DbPool, vault_root: &Path) -> Result<DemoClearR
         table_deletes,
         total_rows_deleted,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::sunbird_cmd::{
+        default_chatbot_flows, resolve_dial_code_pool, search_taxonomy_pool,
+        verify_credential_by_code_pool, TaxonomySearchFilter,
+    };
+    use crate::commands::test_ocr_cmd::collect_exam_questions;
+    use crate::engines::chatbot_engine::step_flow;
+    use crate::engines::completion_engine::evaluate_batch_learner_rule;
+    use crate::engines::iso21001_eoms::{compute_educator_cpd_summary, compute_eoms_readiness_score};
+    use crate::engines::quml_codec::{export_questions_to_quml, import_questions_from_quml};
+    use crate::storage::db::init_pool;
+    use crate::storage::migrations::LATEST_SCHEMA_VERSION;
+    use crate::storage::repo::{get_json, list_json};
+    use uuid::Uuid;
+
+    #[test]
+    fn simulate_full_school_workflow_old_and_new() {
+        let dir = std::env::temp_dir().join(format!("mcraft_sim_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("tmp dir");
+        let db_path = dir.join("school.db");
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
+        let pool = init_pool(&db_path, key).expect("init SQLCipher vault");
+
+        // 1. Verify schema landed at V21
+        {
+            let conn = pool.get().expect("conn");
+            let ver: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .expect("user_version");
+            assert_eq!(ver, LATEST_SCHEMA_VERSION);
+        }
+
+        // 2. Seed full school (old + new Sunbird ED V21 + ISO 21001 EOMS + KaTeX math)
+        let report = seed_full_demo_dataset(&pool, &dir).expect("seed full demo dataset");
+        assert!(report.total_rows_seeded >= 80, "expected rich dataset, got {}", report.total_rows_seeded);
+        assert!(std::path::Path::new(&report.synthetic_pdf_path).exists());
+
+        // 3. Idempotent re-seed must not duplicate rows
+        let _ = seed_full_demo_dataset(&pool, &dir).expect("re-seed idempotent");
+        let students = list_json::<StudentPayload>(&pool, Table::Students).expect("students");
+        assert_eq!(students.len(), 22);
+
+        // 4. Dual Taxonomy cross-board search (NCERT -> CBSE & KA_KSEAB)
+        let cbse_hits = search_taxonomy_pool(
+            &pool,
+            &TaxonomySearchFilter { board: Some("CBSE".into()), ..Default::default() },
+        )
+        .expect("cbse search");
+        assert!(cbse_hits.len() >= 2);
+        let ka_hits = search_taxonomy_pool(
+            &pool,
+            &TaxonomySearchFilter { board: Some("KA_KSEAB".into()), ..Default::default() },
+        )
+        .expect("ka search");
+        assert_eq!(ka_hits.len(), 1);
+
+        // 5. DIAL QR resolution increments scan_count & logs telemetry
+        let before = resolve_dial_code_pool(&pool, "MC-CB10-SCI-4F9A", "demo_stu_10_01")
+            .expect("resolve dial")
+            .expect("dial exists");
+        assert_eq!(before.payload.scan_count, 15);
+
+        // 6. Test Maker -> Classroom Wi-Fi question resolution preserves KaTeX + Numerical + Indic
+        let exam = get_json::<TestExamPayload>(&pool, Table::TestsExams, "demo_exam_1")
+            .expect("exam")
+            .expect("demo_exam_1 missing");
+        let wifi_qs = collect_exam_questions(&pool, &exam.payload).expect("collect wifi qs");
+        assert_eq!(wifi_qs.len(), 5);
+        assert!(wifi_qs.iter().any(|(_, q)| q.stem.contains("$x^2 - 5x + 6 = 0$")));
+        assert!(wifi_qs.iter().any(|(_, q)| q.question_type == "numerical" && q.numerical_answer == Some(10.0)));
+
+        // 7. QuML v1.1 round-trip export/import preserves KaTeX & Indic Unicode
+        let quml = export_questions_to_quml("sim_set", "Unit Test 1", Some("CBSE"), Some(10), Some("MATH"), &wifi_qs);
+        let quml_json = serde_json::to_string(&quml).expect("serialize quml");
+        let imported = import_questions_from_quml(&quml_json).expect("import quml");
+        assert!(imported.errors.is_empty(), "quml errors: {:?}", imported.errors);
+        assert_eq!(imported.valid_questions.len(), 5);
+
+        // 8. Course Batch completion & merit rules (Student + Teacher CPD)
+        let batch = get_json::<crate::domain::sunbird::CourseBatchPayload>(&pool, Table::CourseBatches, "demo_bat_sci_10")
+            .expect("batch")
+            .expect("missing batch");
+        let aarav = &batch.payload.learners[0];
+        let ananya = &batch.payload.learners[1];
+        let karthik = &batch.payload.learners[2];
+        assert!(evaluate_batch_learner_rule(aarav.progress_percent, aarav.best_score_percent, 100.0, Some(75.0))); // Merit
+        assert!(!evaluate_batch_learner_rule(ananya.progress_percent, ananya.best_score_percent, 100.0, Some(75.0))); // Pass, no merit
+        assert!(!evaluate_batch_learner_rule(karthik.progress_percent, karthik.best_score_percent, 100.0, None)); // Incomplete
+
+        // 9. Ed25519 Signed Credential cryptographic verification
+        let verified = verify_credential_by_code_pool(&pool, "MC-MRT-VB10-2026").expect("verify cred");
+        assert!(verified.valid, "demo merit cert must verify: {:?}", verified);
+        assert_eq!(verified.recipient_name.as_deref(), Some("Aarav Sharma"));
+
+        // 10. ISO 21001 EOMS readiness + NEP 2020 CPD teacher ID alignment check
+        {
+            let conn = pool.get().expect("conn");
+            let readiness = compute_eoms_readiness_score(&conn, "2026-27").expect("eoms readiness");
+            assert!(readiness.overall_score_pct > 0, "expected positive EOMS readiness score");
+            let cpd = compute_educator_cpd_summary(&conn, "2026-27").expect("cpd summary");
+            let kavitha = cpd.iter().find(|t| t.teacher_id == "demo_tch_01").expect("Dr. Kavitha Rao matched");
+            assert!(kavitha.compliant_50hr, "Dr. Kavitha Rao has 52 CPD hours");
+            let rajesh = cpd.iter().find(|t| t.teacher_id == "demo_tch_02").expect("Prof. Rajesh matched");
+            assert!(!rajesh.compliant_50hr, "Prof. Rajesh has 44 CPD hours (<50)");
+        }
+
+        // 11. Offline Study Bot flow: menu -> quick science quiz -> Ohm -> back
+        let flow = default_chatbot_flows()[0].clone();
+        let s0 = step_flow(&flow, None, None);
+        assert_eq!(s0.node_id, "welcome");
+        let s1 = step_flow(&flow, Some("welcome"), Some("science"));
+        assert_eq!(s1.node_id, "sci_q1");
+        let s2 = step_flow(&flow, Some("sci_q1"), Some("Ohm"));
+        assert!(s2.feedback.unwrap_or_default().contains("Correct!"));
+
+        // 12. Clean teardown deletes ONLY demo_* rows and vault/demo/
+        let cleared = clear_demo_dataset(&pool, &dir).expect("clear demo");
+        assert!(cleared.total_rows_deleted >= 50);
+        assert!(!dir.join("vault").join("demo").exists());
+        assert!(list_json::<StudentPayload>(&pool, Table::Students).expect("empty").is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

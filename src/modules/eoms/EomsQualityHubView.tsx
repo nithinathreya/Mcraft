@@ -8,6 +8,7 @@ import { EomsSupportTab } from "./EomsSupportTab";
 import { EomsOperationsTab } from "./EomsOperationsTab";
 import { EomsAuditTab } from "./EomsAuditTab";
 import { EomsImprovementTab } from "./EomsImprovementTab";
+import { ManageLearnTab } from "./ManageLearnTab";
 import { EomsAuditTrailDrawer } from "./EomsAuditTrailDrawer";
 
 const TABS: { id: EomsTabId; short: string; label: string }[] = [
@@ -17,6 +18,7 @@ const TABS: { id: EomsTabId; short: string; label: string }[] = [
   { id: "operations", short: "IEP & Grades", label: "IEP & Assessment" },
   { id: "audit", short: "Audit", label: "Audit & Satisfaction" },
   { id: "improvement", short: "CAPA & MRM", label: "CAPA & MRM" },
+  { id: "programs", short: "Programs", label: "School Programs" },
 ];
 
 const ACADEMIC_YEARS = ["2025-26", "2026-27", "2027-28"];
@@ -180,6 +182,7 @@ export const EomsQualityHubView: React.FC = () => {
           onClearPrefill={() => setPrefillCapa(null)}
         />
       )}
+      {eomsActiveTab === "programs" && <ManageLearnTab />}
 
       <EomsAuditTrailDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </div>

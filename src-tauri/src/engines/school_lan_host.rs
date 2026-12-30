@@ -131,6 +131,7 @@ fn json_response(status: u16, reason: &str, val: &Value, extras: &[(&str, &str)]
 struct ParsedHttpRequest {
     method: String,
     path: String,
+    query: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
 }
@@ -141,6 +142,12 @@ impl ParsedHttpRequest {
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
+    }
+
+    fn query_param(&self, key: &str) -> Option<String> {
+        url::form_urlencoded::parse(self.query.as_bytes())
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
     }
 
     fn extract_lan_token(&self) -> Option<String> {
@@ -193,7 +200,12 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<Option<ParsedHttpRe
     let mut parts = first.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let raw_target = parts.next().unwrap_or("/");
-    let path = raw_target.split('?').next().unwrap_or(raw_target).to_string();
+    let (path_str, query_str) = match raw_target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (raw_target, ""),
+    };
+    let path = path_str.to_string();
+    let query = query_str.to_string();
     if method.is_empty() {
         return Err(());
     }
@@ -240,6 +252,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<Option<ParsedHttpRe
     Ok(Some(ParsedHttpRequest {
         method,
         path,
+        query,
         headers,
         body,
     }))
@@ -999,6 +1012,121 @@ async fn handle_connection(
         // Reject unknown /api/* routes cleanly
         (_, p) if p.starts_with("/api/") => {
             json_response(404, "Not Found", &json!({ "ok": false, "error": "API route not found" }), &[])
+        }
+
+        // Offline Phygital DIAL Code resolver (QR landing page)
+        ("GET", p) if p.starts_with("/dial/") => {
+            let raw_code = p.trim_start_matches("/dial/").trim_end_matches('/');
+            let school = get_school_name(&state)
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            let resolved = state.with_pool(|pool| {
+                crate::commands::sunbird_cmd::resolve_dial_code_pool(pool, raw_code, "lan_qr_scan")
+            });
+            match resolved {
+                Ok(Some(doc)) if doc.payload.status == "active" => {
+                    let safe_code = doc.payload.code.replace('<', "&lt;");
+                    let safe_label = doc.payload.label.replace('&', "&amp;").replace('<', "&lt;");
+                    let safe_type = doc.payload.target_entity_type.replace('<', "&lt;");
+                    let safe_id = doc.payload.target_entity_id.replace('<', "&lt;");
+                    let html = format!(
+                        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>DIAL {safe_code} — {school}</title></head><body style=\"margin:0;background:#F7F5F0;color:#1C1917;font-family:system-ui,-apple-system,sans-serif;padding:24px\"><div style=\"max-width:520px;margin:0 auto;background:#FFFDF9;border:1px solid #D6D3D1;border-radius:16px;padding:24px\"><div style=\"font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#1E513B;font-weight:700\">Phygital DIAL Code · {school}</div><h1 style=\"margin:10px 0 4px;font-size:22px\">{safe_label}</h1><p style=\"margin:0 0 16px;font-family:monospace;font-size:14px;color:#57534E\">{safe_code} · {safe_type}</p><p style=\"font-size:14px;line-height:1.5;color:#44403C\">Linked asset ID: <code>{safe_id}</code>. Total offline scans: <strong>{}</strong>.</p><a href=\"/?dial={safe_code}&type={safe_type}&id={safe_id}\" style=\"display:inline-block;margin-top:12px;background:#1E513B;color:#FFF;padding:10px 16px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:600\">Open in MCraft</a></div></body></html>",
+                        doc.payload.scan_count
+                    );
+                    build_bytes_response(200, "OK", "text/html; charset=utf-8", html.as_bytes(), &[])
+                }
+                Ok(Some(_)) => {
+                    let html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"background:#F7F5F0;color:#1C1917;font-family:system-ui;padding:24px\"><h2>DIAL Code Revoked</h2><p>This printed code is no longer active.</p></body></html>";
+                    build_bytes_response(410, "Gone", "text/html; charset=utf-8", html.as_bytes(), &[])
+                }
+                _ => {
+                    let html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"background:#F7F5F0;color:#1C1917;font-family:system-ui;padding:24px\"><h2>DIAL Code Not Found</h2><p>Ask your teacher to check the code printed on the worksheet.</p></body></html>";
+                    build_bytes_response(404, "Not Found", "text/html; charset=utf-8", html.as_bytes(), &[])
+                }
+            }
+        }
+
+        // Offline Ed25519 Certificate Verification Card
+        ("GET", p) if p.starts_with("/verify/") => {
+            let cert_code = p.trim_start_matches("/verify/").trim_end_matches('/');
+            let res = state.with_pool(|pool| {
+                crate::commands::sunbird_cmd::verify_credential_by_code_pool(pool, cert_code)
+            });
+            let (status_http, color, heading, body_html) = match res {
+                Ok(v) if v.valid => (
+                    200,
+                    "#1E513B",
+                    "Verified Offline Credential",
+                    format!(
+                        "<p><strong>Recipient:</strong> {}</p><p><strong>Award:</strong> {}</p><p><strong>Issuer:</strong> {}</p><p><strong>Issued:</strong> {}</p>",
+                        v.recipient_name.unwrap_or_default().replace('<', "&lt;"),
+                        v.title.unwrap_or_default().replace('<', "&lt;"),
+                        v.issuer_name.unwrap_or_default().replace('<', "&lt;"),
+                        v.issued_at.unwrap_or_default().chars().take(10).collect::<String>()
+                    ),
+                ),
+                Ok(v) if v.status == "revoked" => (
+                    200,
+                    "#B45309",
+                    "Credential Revoked",
+                    format!("<p>{}</p>", v.reason.replace('<', "&lt;")),
+                ),
+                Ok(v) => (
+                    404,
+                    "#991B1B",
+                    "Verification Failed",
+                    format!("<p>{}</p>", v.reason.replace('<', "&lt;")),
+                ),
+                Err(_) => (
+                    503,
+                    "#991B1B",
+                    "Verification Unavailable",
+                    "<p>The school vault is currently locked.</p>".to_string(),
+                ),
+            };
+            let safe_code = cert_code.replace('<', "&lt;");
+            let html = format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Verify {safe_code}</title></head><body style=\"margin:0;background:#F7F5F0;color:#1C1917;font-family:system-ui;padding:24px\"><div style=\"max-width:520px;margin:0 auto;background:#FFFDF9;border:2px solid {color};border-radius:16px;padding:24px\"><div style=\"font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:{color};font-weight:700\">Ed25519 Offline Verification</div><h1 style=\"margin:8px 0 4px;font-size:22px;color:{color}\">{heading}</h1><p style=\"font-family:monospace;color:#57534E;font-size:13px\">{safe_code}</p><div style=\"margin-top:16px;font-size:14px;line-height:1.6\">{body_html}</div></div></body></html>"
+            );
+            build_bytes_response(status_http, "OK", "text/html; charset=utf-8", html.as_bytes(), &[])
+        }
+
+        // Offline Interactive Guided Study Bot Step API (read-only deterministic flow)
+        ("GET", "/api/bot/step") => {
+            let flow_key = req.query_param("flow").unwrap_or_else(|| "mcraft_study_faq_v1".into());
+            let node_id = req.query_param("node").filter(|s| !s.trim().is_empty());
+            let input = req.query_param("input").filter(|s| !s.trim().is_empty());
+            let res = state.with_pool(|pool| {
+                let _ = crate::commands::sunbird_cmd::ensure_default_chatbot_flows(pool);
+                let id = format!("bot_{flow_key}");
+                let doc = crate::storage::repo::get_json::<crate::domain::sunbird::ChatbotFlowPayload>(
+                    pool,
+                    crate::storage::repo::Table::ChatbotFlows,
+                    &id,
+                )?
+                .ok_or_else(|| crate::error::AppError::NotFound(format!("Flow '{flow_key}' not found.")))?;
+                Ok(crate::engines::chatbot_engine::step_flow(
+                    &doc.payload,
+                    node_id.as_deref(),
+                    input.as_deref(),
+                ))
+            });
+            match res {
+                Ok(step) => json_response(200, "OK", &json!({ "ok": true, "step": step }), &[]),
+                Err(e) => json_response(404, "Not Found", &json!({ "ok": false, "error": e.to_string() }), &[]),
+            }
+        }
+
+        // Offline Mobile Interactive Guided Study Bot
+        ("GET", "/bot") => {
+            let school = get_school_name(&state)
+                .replace('&', "&amp;")
+                .replace('<', "&lt;");
+            let html = format!(
+                r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Study Bot — {school}</title></head><body style="margin:0;background:#F7F5F0;color:#1C1917;font-family:system-ui,-apple-system,sans-serif;padding:16px"><div style="max-width:540px;margin:0 auto;background:#FFFDF9;border:1px solid #D6D3D1;border-radius:16px;padding:20px"><div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#1E513B;font-weight:700">Offline Study &amp; FAQ Bot · {school}</div><button id="rst" style="font-size:11px;background:#EDE9DF;border:1px solid #D6D3D1;border-radius:8px;padding:4px 10px;cursor:pointer">Restart</button></div><h1 style="font-size:19px;margin:8px 0 12px">Namaste! Quick Offline Helper</h1><div id="log" style="display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow-y:auto;padding-bottom:8px"></div><div id="choices" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0"></div><form id="frm" style="display:flex;gap:8px;margin-top:8px"><input id="inp" placeholder="Type answer or DIAL code (MC-CB10-SCI-4F9A)" style="flex:1;padding:10px 12px;border:1px solid #D6D3D1;border-radius:10px;font-size:14px"/><button type="submit" style="background:#1E513B;color:#fff;border:none;border-radius:10px;padding:10px 16px;font-weight:600">Send</button></form></div><script>var node=null;var log=document.getElementById('log'),ch=document.getElementById('choices'),inp=document.getElementById('inp');function add(t,me){{var d=document.createElement('div');d.textContent=t;d.style.cssText='padding:10px 12px;border-radius:10px;font-size:13px;line-height:1.45;'+(me?'background:#1E513B;color:#fff;margin-left:28px':'background:#F7F5F0;border:1px solid #E7E5E4;margin-right:28px');log.appendChild(d);log.scrollTop=log.scrollHeight;}}function render(s){{node=s.node_id;if(s.feedback)add(s.feedback,false);if(s.dial_code_lookup){{var a=document.createElement('a');a.href='/dial/'+encodeURIComponent(s.dial_code_lookup);a.textContent='Open DIAL '+s.dial_code_lookup+' →';a.style.cssText='display:inline-block;color:#1E513B;font-weight:600;font-size:13px;margin:2px 0';log.appendChild(a);}}add(s.text,false);ch.innerHTML='';(s.choices||[]).forEach(function(c){{var b=document.createElement('button');b.type='button';b.textContent=c.label;b.style.cssText='border:1px solid #1E513B;background:#EDF5F0;color:#1E513B;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer';b.onclick=function(){{send(c.value||c.label);}};ch.appendChild(b);}});}}function send(val){{var url='/api/bot/step?flow=mcraft_study_faq_v1'+(node?'&node='+encodeURIComponent(node):'')+(val?'&input='+encodeURIComponent(val):'');if(val)add(val,true);fetch(url).then(function(r){{return r.json();}}).then(function(d){{if(d.ok&&d.step)render(d.step);else add(d.error||'Unable to reach bot.',false);}}).catch(function(){{add('Offline connection interrupted.',false);}});}}document.getElementById('frm').onsubmit=function(e){{e.preventDefault();var v=inp.value.trim();if(!v)return;inp.value='';send(v);}};document.getElementById('rst').onclick=function(){{log.innerHTML='';node=null;send('');}};send('');</script></body></html>"#
+            );
+            build_bytes_response(200, "OK", "text/html; charset=utf-8", html.as_bytes(), &[])
         }
 
         // Zero-install SPA static serving

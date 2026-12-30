@@ -9,5 +9,6 @@ pub mod news;
 pub mod prepare_notes;
 pub mod slideshow;
 pub mod study_plan;
+pub mod sunbird;
 pub mod test_exam;
 pub mod timetable;

@@ -932,7 +932,7 @@ pub async fn translate_entire_test_paper(
     crate::commands::test_ocr_cmd::translate_entire_test_paper_lan_core(&state, test_id, target_lang).await
 }
 
-fn collect_exam_questions(
+pub(crate) fn collect_exam_questions(
     pool: &crate::storage::db::DbPool,
     test: &TestExamPayload,
 ) -> Result<Vec<(String, QuestionPayload)>, AppError> {
@@ -1073,18 +1073,30 @@ pub(crate) fn grade_interactive_quiz_attempt_lan_core(state: &AppState, test_id:
             let sub_answers: Vec<SubmissionAnswer> = result
                 .grades
                 .iter()
-                .map(|g| SubmissionAnswer {
-                    question_id: g.question_id.clone(),
-                    page_number: 1,
-                    extracted_text: format!(
-                        "Selected: {}",
-                        QuestionPayload::format_answer_key(&g.selected_indices)
-                    ),
-                    ocr_confidence: 1.0,
-                    proposed_marks: g.earned_marks,
-                    awarded_marks: g.earned_marks,
-                    max_marks: g.max_marks,
-                    teacher_comment: format!("Interactive quiz: {}", g.status),
+                .map(|g| {
+                    let submitted_txt = answers
+                        .iter()
+                        .find(|a| a.question_id == g.question_id)
+                        .and_then(|a| a.text_answer.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    SubmissionAnswer {
+                        question_id: g.question_id.clone(),
+                        page_number: 1,
+                        extracted_text: if let Some(txt) = submitted_txt {
+                            format!("Answer: {txt}")
+                        } else {
+                            format!(
+                                "Selected: {}",
+                                QuestionPayload::format_answer_key(&g.selected_indices)
+                            )
+                        },
+                        ocr_confidence: 1.0,
+                        proposed_marks: g.earned_marks,
+                        awarded_marks: g.earned_marks,
+                        max_marks: g.max_marks,
+                        teacher_comment: format!("Interactive quiz: {}", g.status),
+                    }
                 })
                 .collect();
             let sub_payload = TestSubmissionPayload {

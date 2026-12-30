@@ -120,6 +120,15 @@ fn default_true() -> bool {
 fn default_pass_percentage() -> f64 {
     33.0
 }
+fn default_quiz_mode() -> String {
+    "practice".to_string()
+}
+fn default_show_solutions() -> String {
+    "after_submit".to_string()
+}
+fn default_navigation() -> String {
+    "free".to_string()
+}
 
 /// Runtime configuration for interactive quizzes, random pools, and multi-set PDF exports.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,6 +151,21 @@ pub struct QuizRuntimeConfig {
     pub negative_mark_ratio: f64, // 0.0 default; 0.25 for JEE/NEET style
     #[serde(default = "default_pass_percentage")]
     pub pass_percentage: f64, // default: 33.0 (CBSE pass floor)
+    // QuML / Sunbird ED Question Set Player extensions
+    #[serde(default = "default_quiz_mode")]
+    pub mode: String, // "practice" | "assessment" | "quiz" | "worksheet" | "survey" | "observation"
+    #[serde(default)]
+    pub max_attempts: Option<u32>,
+    #[serde(default = "default_true")]
+    pub show_hints: bool,
+    #[serde(default = "default_show_solutions")]
+    pub show_solutions: String, // "immediate" | "after_submit" | "never"
+    #[serde(default = "default_true")]
+    pub show_feedback: bool,
+    #[serde(default = "default_true")]
+    pub allow_skip: bool,
+    #[serde(default = "default_navigation")]
+    pub navigation: String, // "free" | "sequential"
 }
 
 impl Default for QuizRuntimeConfig {
@@ -156,6 +180,13 @@ impl Default for QuizRuntimeConfig {
             zero_on_wrong_multi: true,
             negative_mark_ratio: 0.0,
             pass_percentage: 33.0,
+            mode: "practice".to_string(),
+            max_attempts: None,
+            show_hints: true,
+            show_solutions: "after_submit".to_string(),
+            show_feedback: true,
+            allow_skip: true,
+            navigation: "free".to_string(),
         }
     }
 }

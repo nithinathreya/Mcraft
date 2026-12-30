@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 interface ResponsiveModalProps {
@@ -37,7 +38,7 @@ export const ResponsiveModal: React.FC<ResponsiveModalProps> = ({
 
   if (!open) return null;
 
-  return (
+  const content = (
     <div
       className={`fixed inset-0 ${zIndexClass} flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4`}
       role="dialog"
@@ -89,4 +90,6 @@ export const ResponsiveModal: React.FC<ResponsiveModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 };

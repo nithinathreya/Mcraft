@@ -5,7 +5,7 @@
 //! - Academic Year Promotion & Archive Rollover
 
 use crate::engines::classroom_lan_server::{
-    get_lan_status, hash_local_pin, start_lan_session, stop_lan_session, verify_local_pin,
+    get_lan_status, hash_local_pin, stop_lan_session, verify_local_pin,
     ClassroomLanSessionStatus,
 };
 use crate::engines::year_rollover::{run_year_rollover, YearRolloverPlan, YearRolloverResult};
@@ -137,14 +137,24 @@ fn default_one() -> i32 {
 
 #[tauri::command]
 pub async fn start_classroom_lan_session(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
     class_id: String,
     active_test_id: Option<String>,
     allow_forum: bool,
     port: Option<u16>,
 ) -> Result<ClassroomLanSessionStatus, AppError> {
-    start_lan_session(class_id, active_test_id, allow_forum, port.unwrap_or(8420))
-        .await
-        .map_err(AppError::Network)
+    let pool_opt = state.pool.lock().ok().and_then(|g| g.clone());
+    crate::engines::classroom_lan_server::start_lan_session_with_context(
+        class_id,
+        active_test_id,
+        allow_forum,
+        port.unwrap_or(8420),
+        pool_opt,
+        Some(app),
+    )
+    .await
+    .map_err(AppError::Network)
 }
 
 #[tauri::command]
@@ -155,6 +165,15 @@ pub fn stop_classroom_lan_session() -> Result<ClassroomLanSessionStatus, AppErro
 #[tauri::command]
 pub fn get_classroom_lan_status() -> Result<ClassroomLanSessionStatus, AppError> {
     Ok(get_lan_status())
+}
+
+#[tauri::command]
+pub fn set_classroom_lan_active_test(
+    active_test_id: Option<String>,
+) -> Result<ClassroomLanSessionStatus, AppError> {
+    Ok(crate::engines::classroom_lan_server::update_lan_active_test(
+        active_test_id,
+    ))
 }
 
 pub(crate) fn upsert_class_forum_lan_core(state: &AppState, id: Option<String>, payload: ClassForumPayload) -> Result<JsonDocument<ClassForumPayload>, AppError> {

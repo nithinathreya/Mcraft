@@ -4,6 +4,7 @@ use crate::domain::exam_prep::{
     ExportedPaperPdfs, GenerateExamPaperRequest, GeneratedPaperRecord, PyqImportMeta,
     PyqPaperPayload, PyqSyncResult, SyllabusChapterPayload,
 };
+use crate::domain::lms::CourseClassPayload;
 use crate::domain::test_exam::{QuestionPayload, QuizRuntimeConfig, TestExamPayload, TestSection};
 use crate::engines::indian_exam_registry::{
     find_board, list_all_indian_exam_boards, seed_syllabus_chapters, IndianExamBoardSpec,
@@ -422,67 +423,74 @@ pub(crate) async fn one_click_generate_exam_paper_lan_core(state: &AppState, req
         let mut record =
             compose_exam_paper(&request, &q_pool, &syl_pool, &recently_used, existing_set_count);
 
-        // Persist linked MCQ/numerical questions & TestExam so "Start Timed CBT Test" works immediately
+        // Persist all paper questions with clean `tm_{slug}_{seq:03}` IDs so Test Maker's
+        // `list_questions` (which excludes bulk `pyq_json_%`) always shows them immediately.
+        let gen_slug: String = record
+            .paper_code
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
         let mut linked_qids = Vec::new();
         let mut answer_by_qid = std::collections::HashMap::new();
         for item in &record.answer_key_entries {
             answer_by_qid.insert(item.question_id.clone(), item);
         }
+        let mut seq_num = 1usize;
         for sec in &record.sections {
             for q in &sec.questions {
-                if q.is_variant && !q.options.is_empty() {
-                    let qp = QuestionPayload {
-                        grade_level: record.grade_or_exam.parse::<i32>().unwrap_or(12),
-                        subject_code: q.subject_code.clone(),
-                        question_type: q.question_type.clone(),
-                        difficulty: q.difficulty.clone(),
-                        blooms_level: q.blooms_level.clone(),
-                        language_code: record.language_code.clone(),
-                        ncert_chapter_id: None,
-                        marks: q.marks,
-                        stem: q.stem.clone(),
-                        options: q.options.clone(),
-                        answer_key: answer_by_qid
-                            .get(&q.question_id)
-                            .map(|a| a.correct_answer.clone())
-                            .unwrap_or_else(|| "A".into()),
-                        rubric_keywords: vec![],
-                        version: 1,
-                        status: "ready".into(),
-                        parent_question_id: None,
-                        correct_option_indices: {
-                            let key = answer_by_qid
-                                .get(&q.question_id)
-                                .map(|a| a.correct_answer.trim().to_ascii_uppercase())
-                                .unwrap_or_else(|| "A".into());
-                            let idx = key
-                                .chars()
-                                .next()
-                                .filter(|c| ('A'..='Z').contains(c))
-                                .map(|c| (c as u8 - b'A') as usize)
-                                .unwrap_or(0);
-                            vec![idx]
-                        },
-                        code_block: None,
-                        code_language: None,
-                        explanation: answer_by_qid
-                            .get(&q.question_id)
-                            .map(|a| a.explanation.clone()),
-                        image_relpath: None,
-                        bank_id: None,
-                        category_id: None,
-                        tags: vec![q.source_tag.clone(), record.paper_code.clone()],
-                        ncert_lo_code: None,
-                        secondary_language_code: None,
-                        secondary_stem: None,
-                        secondary_options: vec![],
-                        numerical_answer: None,
-                        numerical_tolerance: None,
-                        matching_pairs: vec![],
-                    };
-                    upsert_json(pool, Table::Questions, &q.question_id, 1, &qp)?;
+                let tm_qid = format!("tm_{}_{:03}", gen_slug, seq_num);
+                seq_num += 1;
+                let ans_item = answer_by_qid.get(&q.question_id);
+                let answer_key = ans_item
+                    .map(|a| a.correct_answer.clone())
+                    .unwrap_or_default();
+                let numerical_answer = if q.question_type == "numerical" {
+                    answer_key.trim().parse::<f64>().ok()
+                } else {
+                    None
+                };
+                let mut qp = QuestionPayload {
+                    grade_level: record.grade_or_exam.parse::<i32>().unwrap_or(12),
+                    subject_code: q.subject_code.clone(),
+                    question_type: q.question_type.clone(),
+                    difficulty: q.difficulty.clone(),
+                    blooms_level: q.blooms_level.clone(),
+                    language_code: record.language_code.clone(),
+                    ncert_chapter_id: None,
+                    marks: q.marks,
+                    stem: q.stem.clone(),
+                    options: q.options.clone(),
+                    answer_key,
+                    rubric_keywords: ans_item
+                        .map(|a| a.marking_steps.clone())
+                        .unwrap_or_default(),
+                    version: 1,
+                    status: "ready".into(),
+                    parent_question_id: None,
+                    correct_option_indices: Vec::new(),
+                    code_block: None,
+                    code_language: None,
+                    explanation: ans_item
+                        .map(|a| a.explanation.clone())
+                        .filter(|s| !s.trim().is_empty()),
+                    image_relpath: None,
+                    bank_id: None,
+                    category_id: None,
+                    tags: vec![q.source_tag.clone(), record.paper_code.clone()],
+                    ncert_lo_code: None,
+                    secondary_language_code: None,
+                    secondary_stem: None,
+                    secondary_options: vec![],
+                    numerical_answer,
+                    numerical_tolerance: numerical_answer.map(|_| 0.01),
+                    matching_pairs: vec![],
+                };
+                if !qp.answer_key.trim().is_empty() && !qp.options.is_empty() {
+                    qp.correct_option_indices = qp.effective_correct_indices();
                 }
-                linked_qids.push(q.question_id.clone());
+                upsert_json(pool, Table::Questions, &tm_qid, 1, &qp)?;
+                linked_qids.push(tm_qid);
             }
         }
 
@@ -498,9 +506,15 @@ pub(crate) async fn one_click_generate_exam_paper_lan_core(state: &AppState, req
                 }
             })
             .unwrap_or(0.0);
+        let resolved_class_id = resolve_matching_class_id(
+            pool,
+            &record.board_code,
+            &record.grade_or_exam,
+            None,
+        );
         let test_payload = TestExamPayload {
             title: record.title.clone(),
-            class_id: String::new(),
+            class_id: resolved_class_id,
             subject_code: record
                 .subject_codes
                 .first()
@@ -531,6 +545,7 @@ pub(crate) async fn one_click_generate_exam_paper_lan_core(state: &AppState, req
                 zero_on_wrong_multi: true,
                 negative_mark_ratio: neg_ratio,
                 pass_percentage: 33.0,
+                ..Default::default()
             },
         };
         if upsert_json(pool, Table::TestsExams, &test_id, 1, &test_payload).is_ok() {
@@ -608,8 +623,19 @@ pub fn delete_generated_exam_paper(
                 let _ = delete_by_id(pool, Table::TestsExams, &test_id);
             }
             if should_delete_q {
+                let slug: String = doc
+                    .payload
+                    .paper_code
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .collect();
+                let mut seq_num = 1usize;
                 for sec in &doc.payload.sections {
                     for q in &sec.questions {
+                        let tm_qid = format!("tm_{}_{:03}", slug, seq_num);
+                        seq_num += 1;
+                        let _ = delete_by_id(pool, Table::Questions, &tm_qid);
                         if q.is_variant {
                             let _ = delete_by_id(pool, Table::Questions, &q.question_id);
                         }
@@ -676,7 +702,60 @@ pub fn remove_question_from_generated_paper(
 /// Copies a generated Exam Prep paper and its questions into Test Maker (`Table::Questions`
 /// without the `pyq_json_` prefix + `Table::TestsExams`) preserving sections, marks, and keys.
 /// Returns the created/updated `test_id`.
-pub(crate) fn send_exam_paper_to_test_maker_lan_core(state: &AppState, paper_id: String) -> Result<String, AppError> {
+/// Maps an Exam Prep Studio `(board_code, grade_or_exam)` paper to the best matching
+/// non-archived class in `courses_classes` so generated/sent papers appear under the
+/// corresponding class in Test Maker.
+fn parse_grade_from_exam_mode(grade_or_exam: &str) -> i32 {
+    let trimmed = grade_or_exam.trim();
+    if let Ok(g) = trimmed.parse::<i32>() {
+        return g;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.contains("10") {
+        10
+    } else if upper.contains("11") {
+        11
+    } else {
+        12
+    }
+}
+
+fn resolve_matching_class_id(
+    pool: &crate::storage::db::DbPool,
+    board_code: &str,
+    grade_or_exam: &str,
+    explicit_class_id: Option<&str>,
+) -> String {
+    let classes: Vec<JsonDocument<CourseClassPayload>> =
+        list_json(pool, Table::CoursesClasses).unwrap_or_default();
+    if let Some(cid) = explicit_class_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if classes.iter().any(|c| c.id == cid) {
+            return cid.to_string();
+        }
+    }
+    let target_grade = parse_grade_from_exam_mode(grade_or_exam);
+    let board_upper = board_code.trim().to_ascii_uppercase();
+    let active: Vec<&JsonDocument<CourseClassPayload>> = classes
+        .iter()
+        .filter(|c| c.payload.is_archived == 0 && c.payload.grade_level == target_grade)
+        .collect();
+    if let Some(exact_board) = active.iter().find(|c| {
+        let cb = c.payload.board_code.trim().to_ascii_uppercase();
+        !cb.is_empty() && (cb == board_upper || board_upper.starts_with(&cb) || cb.starts_with(&board_upper))
+    }) {
+        return exact_board.id.clone();
+    }
+    if let Some(first_grade_match) = active.first() {
+        return first_grade_match.id.clone();
+    }
+    String::new()
+}
+
+pub(crate) fn send_exam_paper_to_test_maker_lan_core(
+    state: &AppState,
+    paper_id: String,
+    target_class_id: Option<String>,
+) -> Result<String, AppError> {
     state.with_pool(|pool| {
         let mut doc = get_json::<GeneratedPaperRecord>(pool, Table::GeneratedExamPapers, &paper_id)?
             .ok_or_else(|| AppError::NotFound("Generated paper not found".into()))?;
@@ -693,16 +772,23 @@ pub(crate) fn send_exam_paper_to_test_maker_lan_core(state: &AppState, paper_id:
             answer_by_qid.insert(item.question_id.clone(), item);
         }
 
-        let grade_level = record.grade_or_exam.parse::<i32>().unwrap_or(12);
+        let grade_level = parse_grade_from_exam_mode(&record.grade_or_exam);
         let mut test_sections = Vec::new();
+        let mut seq_num = 1usize;
         for sec in &record.sections {
             let mut qids = Vec::new();
             for q in &sec.questions {
-                let tm_qid = format!("tm_{}_{:03}", slug, q.question_number);
+                let tm_qid = format!("tm_{}_{:03}", slug, seq_num);
+                seq_num += 1;
                 let ans_item = answer_by_qid.get(&q.question_id);
                 let answer_key = ans_item
                     .map(|a| a.correct_answer.clone())
                     .unwrap_or_default();
+                let numerical_answer = if q.question_type == "numerical" {
+                    answer_key.trim().parse::<f64>().ok()
+                } else {
+                    None
+                };
                 let explanation = ans_item
                     .map(|a| a.explanation.clone())
                     .filter(|s| !s.trim().is_empty());
@@ -738,8 +824,8 @@ pub(crate) fn send_exam_paper_to_test_maker_lan_core(state: &AppState, paper_id:
                     secondary_language_code: None,
                     secondary_stem: None,
                     secondary_options: Vec::new(),
-                    numerical_answer: None,
-                    numerical_tolerance: None,
+                    numerical_answer,
+                    numerical_tolerance: numerical_answer.map(|_| 0.01),
                     matching_pairs: Vec::new(),
                 };
                 if !qp.answer_key.trim().is_empty() && !qp.options.is_empty() {
@@ -770,9 +856,15 @@ pub(crate) fn send_exam_paper_to_test_maker_lan_core(state: &AppState, paper_id:
                 }
             })
             .unwrap_or(0.0);
+        let resolved_class_id = resolve_matching_class_id(
+            pool,
+            &record.board_code,
+            &record.grade_or_exam,
+            target_class_id.as_deref(),
+        );
         let test_payload = TestExamPayload {
             title: record.title.clone(),
-            class_id: String::new(),
+            class_id: resolved_class_id,
             subject_code: record
                 .subject_codes
                 .first()
@@ -794,6 +886,7 @@ pub(crate) fn send_exam_paper_to_test_maker_lan_core(state: &AppState, paper_id:
                 zero_on_wrong_multi: true,
                 negative_mark_ratio: neg_ratio,
                 pass_percentage: 33.0,
+                ..Default::default()
             },
         };
         upsert_json(pool, Table::TestsExams, &test_id, 1, &test_payload)?;
@@ -807,8 +900,13 @@ pub(crate) fn send_exam_paper_to_test_maker_lan_core(state: &AppState, paper_id:
 pub fn send_exam_paper_to_test_maker(
     state: State<'_, AppState>,
     paper_id: String,
+    target_class_id: Option<String>,
 ) -> Result<String, AppError> {
-    crate::commands::exam_prep_cmd::send_exam_paper_to_test_maker_lan_core(&state, paper_id)
+    crate::commands::exam_prep_cmd::send_exam_paper_to_test_maker_lan_core(
+        &state,
+        paper_id,
+        target_class_id,
+    )
 }
 
 /// Opens an official board/exam portal, question paper, or answer key URL

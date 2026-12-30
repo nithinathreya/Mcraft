@@ -50,10 +50,25 @@ pub fn run() {
             // Speculatively unlock the vault in parallel while the WebView & JS bundle boot.
             tauri::async_runtime::spawn(async move {
                 let _ = tokio::task::spawn_blocking(move || {
-                    let _ = crate::commands::security_cmd::try_auto_unlock_blocking(
+                    let unlocked = crate::commands::security_cmd::try_auto_unlock_blocking(
                         &root_clone,
                         &pool_clone,
                     );
+                    if unlocked.is_ok() {
+                        if let Ok(guard) = pool_clone.lock() {
+                            if let Some(ref db_pool) = *guard {
+                                let days = crate::storage::repo::get_app_setting_json::<crate::domain::sunbird::TelemetrySettings>(
+                                    db_pool,
+                                    crate::commands::sunbird_cmd::SETTING_TELEMETRY_SETTINGS,
+                                )
+                                .ok()
+                                .flatten()
+                                .map(|s| s.retention_days)
+                                .unwrap_or(180);
+                                let _ = crate::commands::sunbird_cmd::prune_telemetry_events_pool(db_pool, days);
+                            }
+                        }
+                    }
                 })
                 .await;
                 done_clone.store(true, std::sync::atomic::Ordering::Release);
@@ -382,6 +397,7 @@ pub fn run() {
             commands::moodle_m3_cmd::start_classroom_lan_session,
             commands::moodle_m3_cmd::stop_classroom_lan_session,
             commands::moodle_m3_cmd::get_classroom_lan_status,
+            commands::moodle_m3_cmd::set_classroom_lan_active_test,
             commands::moodle_m3_cmd::upsert_class_forum,
             commands::moodle_m3_cmd::list_forum_posts,
             commands::moodle_m3_cmd::create_forum_post,
@@ -506,6 +522,54 @@ pub fn run() {
             // Optional 1-click DeckCraft CLI & WordCraft CLI downloader
             commands::companion_cmd::get_companion_engines_status,
             commands::companion_cmd::install_companion_engine,
+            // Sunbird ED-aligned Indian Education Standards (Schema V21, Phases 1–10)
+            commands::sunbird_cmd::upsert_taxonomy_mapping,
+            commands::sunbird_cmd::get_taxonomy_mapping,
+            commands::sunbird_cmd::search_by_taxonomy,
+            commands::sunbird_cmd::generate_dial_code,
+            commands::sunbird_cmd::resolve_dial_code,
+            commands::sunbird_cmd::list_dial_codes,
+            commands::sunbird_cmd::revoke_dial_code,
+            commands::sunbird_cmd::upsert_content_collection,
+            commands::sunbird_cmd::list_content_collections,
+            commands::sunbird_cmd::delete_content_collection,
+            commands::sunbird_cmd::upsert_course_batch,
+            commands::sunbird_cmd::enroll_batch_learners,
+            commands::sunbird_cmd::list_course_batches,
+            commands::sunbird_cmd::evaluate_batch_completion,
+            commands::sunbird_cmd::export_quml_question_set,
+            commands::sunbird_cmd::import_quml_question_set,
+            commands::sunbird_cmd::ensure_school_signing_key,
+            commands::sunbird_cmd::export_issuer_public_key,
+            commands::sunbird_cmd::issue_credential,
+            commands::sunbird_cmd::verify_credential,
+            commands::sunbird_cmd::revoke_credential,
+            commands::sunbird_cmd::render_credential_certificate_svg,
+            commands::sunbird_cmd::export_credential_certificate_pdf,
+            commands::sunbird_cmd::get_learner_passbook,
+            commands::sunbird_cmd::upsert_ml_program,
+            commands::sunbird_cmd::list_ml_programs,
+            commands::sunbird_cmd::upsert_ml_project,
+            commands::sunbird_cmd::list_ml_projects,
+            commands::sunbird_cmd::upsert_ml_observation_survey,
+            commands::sunbird_cmd::list_ml_observations_surveys,
+            commands::sunbird_cmd::create_improvement_project_from_observation,
+            commands::sunbird_cmd::escalate_observation_to_capa,
+            commands::sunbird_cmd::get_telemetry_settings,
+            commands::sunbird_cmd::update_telemetry_settings,
+            commands::sunbird_cmd::log_telemetry_event,
+            commands::sunbird_cmd::prune_telemetry_events,
+            commands::sunbird_cmd::purge_all_telemetry,
+            commands::sunbird_cmd::get_telemetry_summary,
+            commands::sunbird_cmd::submit_asset_for_review,
+            commands::sunbird_cmd::transition_sourcing_review,
+            commands::sunbird_cmd::list_sourcing_reviews,
+            commands::sunbird_cmd::upsert_form_config,
+            commands::sunbird_cmd::get_form_config,
+            commands::sunbird_cmd::list_form_configs,
+            commands::sunbird_cmd::upsert_chatbot_flow,
+            commands::sunbird_cmd::list_chatbot_flows,
+            commands::sunbird_cmd::step_chatbot_flow,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MCraft application")

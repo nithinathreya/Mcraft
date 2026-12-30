@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   Presentation,
+  QrCode,
   Search,
   Shapes,
   Table2,
@@ -29,6 +30,7 @@ import {
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
+import { DialCodeBadge } from "@/components/common/DialCodeBadge";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import { uploadFileForLan } from "@/lib/lanFileTransfer";
 import { useViewport } from "@/hooks/useViewport";
@@ -83,6 +85,21 @@ export const SlideStudioView: React.FC = () => {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [deckDial, setDeckDial] = useState<import("@/lib/types").JsonDocument<import("@/lib/types").DialCodePayload> | null>(null);
+
+  useEffect(() => {
+    if (!activeDeckId) {
+      setDeckDial(null);
+      return;
+    }
+    tauriApi
+      .listDialCodes("slide_deck")
+      .then((list) => {
+        const hit = list.find((d) => d.payload.target_entity_id === activeDeckId && d.payload.status === "active") ?? null;
+        setDeckDial(hit);
+      })
+      .catch(() => {});
+  }, [activeDeckId]);
 
   // Modals & drawers
   const [showNewModal, setShowNewModal] = useState(false);
@@ -969,7 +986,41 @@ export const SlideStudioView: React.FC = () => {
 
         {/* Row 2: Compact single-line save & engine status */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-1.5 text-[11px]">
-          <SaveStatusBadge status={saveStatus} />
+          <div className="flex flex-wrap items-center gap-2">
+            <SaveStatusBadge status={saveStatus} />
+            {activeDeck &&
+              (deckDial && deckDial.payload.target_entity_id === activeDeck.id ? (
+                <DialCodeBadge
+                  code={deckDial.payload.code}
+                  label={activeDeck.payload.title}
+                  scanCount={deckDial.payload.scan_count}
+                  onRemove={async () => {
+                    await tauriApi.revokeDialCode(deckDial.id).catch(() => {});
+                    setDeckDial(null);
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const created = await tauriApi.generateDialCode({
+                        target_entity_type: "slide_deck",
+                        target_entity_id: activeDeck.id,
+                        label: activeDeck.payload.title,
+                        subject_code: activeDeck.payload.subject_code || "GEN",
+                      });
+                      setDeckDial(created);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                >
+                  <QrCode className="h-3 w-3" /> DIAL QR
+                </button>
+              ))}
+          </div>
           {engineStatus && (
             <span
               className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${

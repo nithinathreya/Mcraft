@@ -982,7 +982,192 @@ CREATE TABLE IF NOT EXISTS edge_stickies_cache (
 );
 "#;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 20;
+const V021_SUNBIRD_ED_STANDARDS_SQL: &str = r#"
+-- V021_SUNBIRD_ED_STANDARDS_SQL
+
+-- 1. Dual Taxonomy Frameworks & Cross-Board Tagging (Organisational vs Target Frameworks)
+CREATE TABLE IF NOT EXISTS taxonomy_mappings (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    entity_type TEXT GENERATED ALWAYS AS (json_extract(payload, '$.entity_type')) STORED,
+    entity_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.entity_id')) STORED,
+    primary_category TEXT GENERATED ALWAYS AS (json_extract(payload, '$.primary_category')) STORED,
+    audience_type TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.audience_type'), 'student')) STORED,
+    org_board TEXT GENERATED ALWAYS AS (json_extract(payload, '$.organisational_framework.board')) STORED,
+    org_medium TEXT GENERATED ALWAYS AS (json_extract(payload, '$.organisational_framework.medium')) STORED,
+    org_grade TEXT GENERATED ALWAYS AS (json_extract(payload, '$.organisational_framework.grade')) STORED,
+    org_subject TEXT GENERATED ALWAYS AS (json_extract(payload, '$.organisational_framework.subject')) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_taxonomy_entity
+    ON taxonomy_mappings(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_taxonomy_filter
+    ON taxonomy_mappings(org_board, org_medium, org_grade, org_subject, primary_category);
+
+-- 2. Phygital DIAL Codes (Offline QR Linking: Physical Material -> Digital Asset)
+CREATE TABLE IF NOT EXISTS dial_codes (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    code TEXT GENERATED ALWAYS AS (json_extract(payload, '$.code')) STORED,
+    target_entity_type TEXT GENERATED ALWAYS AS (json_extract(payload, '$.target_entity_type')) STORED,
+    target_entity_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.target_entity_id')) STORED,
+    status TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.status'), 'active')) STORED,
+    scan_count INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(payload, '$.scan_count') AS INTEGER), 0)) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dial_code_unique ON dial_codes(code);
+CREATE INDEX IF NOT EXISTS idx_dial_target ON dial_codes(target_entity_type, target_entity_id);
+
+-- 3. Organised Collections & Trackable Course Batches (Cohorts)
+CREATE TABLE IF NOT EXISTS content_collections (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    collection_kind TEXT GENERATED ALWAYS AS (json_extract(payload, '$.collection_kind')) STORED,
+    is_trackable INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(payload, '$.is_trackable') AS INTEGER), 0)) STORED,
+    review_status TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.review_status'), 'draft')) STORED,
+    owner_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.owner_id')) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_collections_lookup
+    ON content_collections(collection_kind, is_trackable, review_status);
+
+CREATE TABLE IF NOT EXISTS course_batches (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    collection_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.collection_id')) STORED,
+    batch_status TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.status'), 'open')) STORED,
+    start_date TEXT GENERATED ALWAYS AS (json_extract(payload, '$.start_date')) STORED,
+    end_date TEXT GENERATED ALWAYS AS (json_extract(payload, '$.end_date')) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_course_batches_lookup
+    ON course_batches(collection_id, batch_status, start_date);
+
+-- 4. Verifiable Credentials (Ed25519 Signed Completion & Merit Certificates)
+CREATE TABLE IF NOT EXISTS issued_credentials (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    cert_code TEXT GENERATED ALWAYS AS (json_extract(payload, '$.cert_code')) STORED,
+    credential_type TEXT GENERATED ALWAYS AS (json_extract(payload, '$.credential_type')) STORED,
+    recipient_type TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.recipient_type'), 'student')) STORED,
+    recipient_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.recipient_id')) STORED,
+    source_batch_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.source_batch_id')) STORED,
+    issued_at TEXT GENERATED ALWAYS AS (json_extract(payload, '$.issued_at')) STORED,
+    revoked INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(payload, '$.revoked') AS INTEGER), 0)) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_credentials_code ON issued_credentials(cert_code);
+CREATE INDEX IF NOT EXISTS idx_credentials_recipient ON issued_credentials(recipient_type, recipient_id, revoked);
+
+-- 5. Manage Learn: Programs, Improvement Projects, Surveys & Rubric Observations
+CREATE TABLE IF NOT EXISTS ml_programs (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    program_code TEXT GENERATED ALWAYS AS (json_extract(payload, '$.program_code')) STORED,
+    status TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.status'), 'active')) STORED,
+    start_date TEXT GENERATED ALWAYS AS (json_extract(payload, '$.start_date')) STORED,
+    end_date TEXT GENERATED ALWAYS AS (json_extract(payload, '$.end_date')) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ml_projects (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    program_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.program_id')) STORED,
+    linked_observation_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.linked_observation_id')) STORED,
+    owner_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.owner_id')) STORED,
+    status TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.status'), 'not_started')) STORED,
+    due_date TEXT GENERATED ALWAYS AS (json_extract(payload, '$.due_date')) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ml_projects_lookup ON ml_projects(program_id, status, owner_id);
+
+CREATE TABLE IF NOT EXISTS ml_observations_surveys (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    entry_kind TEXT GENERATED ALWAYS AS (json_extract(payload, '$.entry_kind')) STORED,
+    program_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.program_id')) STORED,
+    subject_teacher_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.subject_teacher_id')) STORED,
+    has_rubric INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(payload, '$.has_rubric') AS INTEGER), 0)) STORED,
+    status TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.status'), 'draft')) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ml_obs_lookup ON ml_observations_surveys(entry_kind, program_id, status);
+
+-- 6. Asset Sourcing & Two-Level Review Queue (CoKreat Pattern)
+CREATE TABLE IF NOT EXISTS sourcing_reviews (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    entity_type TEXT GENERATED ALWAYS AS (json_extract(payload, '$.entity_type')) STORED,
+    entity_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.entity_id')) STORED,
+    stage TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.stage'), 'submitted')) STORED,
+    contributor_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.contributor_id')) STORED,
+    reviewer_id TEXT GENERATED ALWAYS AS (json_extract(payload, '$.reviewer_id')) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sourcing_reviews_stage ON sourcing_reviews(stage, entity_type, updated_at DESC);
+
+-- 7. Declarative Form Configs (SB-Forms Pattern)
+CREATE TABLE IF NOT EXISTS form_configs (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    form_key TEXT GENERATED ALWAYS AS (json_extract(payload, '$.form_key')) STORED,
+    module_scope TEXT GENERATED ALWAYS AS (json_extract(payload, '$.module_scope')) STORED,
+    is_active INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(payload, '$.is_active') AS INTEGER), 1)) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_form_configs_key ON form_configs(form_key);
+
+-- 8. Local DPDP-Compliant Telemetry Ring Buffer (Obsrv Envelope Pattern)
+CREATE TABLE IF NOT EXISTS telemetry_events (
+    id TEXT PRIMARY KEY,
+    eid TEXT NOT NULL,
+    actor_hash TEXT NOT NULL,
+    module_id TEXT NOT NULL,
+    object_type TEXT,
+    object_id TEXT,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    edata_json TEXT NOT NULL CHECK (json_valid(edata_json)),
+    ets INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_telemetry_time ON telemetry_events(ets DESC, eid, module_id);
+CREATE INDEX IF NOT EXISTS idx_telemetry_object ON telemetry_events(object_type, object_id, eid);
+
+-- 9. Deterministic Offline Chatbot Flows (UCI Pattern)
+CREATE TABLE IF NOT EXISTS chatbot_flows (
+    id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    flow_key TEXT GENERATED ALWAYS AS (json_extract(payload, '$.flow_key')) STORED,
+    audience_type TEXT GENERATED ALWAYS AS (COALESCE(json_extract(payload, '$.audience_type'), 'student')) STORED,
+    is_active INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(payload, '$.is_active') AS INTEGER), 1)) STORED,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chatbot_flows_key ON chatbot_flows(flow_key);
+"#;
+
+pub const LATEST_SCHEMA_VERSION: i64 = 21;
 
 pub fn run_migrations(pool: &DbPool) -> Result<(), AppError> {
     let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
@@ -1170,6 +1355,14 @@ pub fn run_migrations(pool: &DbPool) -> Result<(), AppError> {
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (20, 'v020_edge_collab_cache', ?1)",
+            params![now],
+        )?;
+    }
+    if effective_version < 21 {
+        conn.execute_batch(V021_SUNBIRD_ED_STANDARDS_SQL)?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (21, 'v021_sunbird_ed_standards', ?1)",
             params![now],
         )?;
     }

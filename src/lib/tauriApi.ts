@@ -2432,6 +2432,12 @@ export const tauriApi = {
     isTauriRuntime()
       ? callIpc("get_classroom_lan_status")
       : { running: false, allow_forum: true, connected_students: 0 },
+  setClassroomLanActiveTest: async (
+    activeTestId?: string | null
+  ): Promise<import("./types").ClassroomLanSessionStatus> =>
+    callIpc("set_classroom_lan_active_test", {
+      activeTestId: activeTestId ?? null,
+    }),
   listForumPosts: async (
     forumId: string
   ): Promise<JsonDocument<import("./types").ForumPostPayload>[]> =>
@@ -2755,8 +2761,14 @@ export const tauriApi = {
     questionId: string
   ): Promise<JsonDocument<import("./types").GeneratedPaperRecord>> =>
     callIpc("remove_question_from_generated_paper", { paperId, questionId }),
-  sendExamPaperToTestMaker: async (paperId: string): Promise<string> =>
-    callIpc("send_exam_paper_to_test_maker", { paperId }),
+  sendExamPaperToTestMaker: async (
+    paperId: string,
+    targetClassId?: string | null
+  ): Promise<string> =>
+    callIpc("send_exam_paper_to_test_maker", {
+      paperId,
+      targetClassId: targetClassId ?? null,
+    }),
 
   // Mirage (Cactus Compute, 22MB) Vision & Layout OCR Layer
   checkMirageOcrStatus: async (): Promise<
@@ -3046,6 +3058,314 @@ export const tauriApi = {
   installCompanionEngine: async (
     engine: "deckcraft" | "wordcraft"
   ): Promise<CompanionEnginesStatus> => callIpc("install_companion_engine", { engine }),
+
+  // ── Sunbird ED Indian Education Standards (Schema V21, Phases 1–10) ──
+  upsertTaxonomyMapping: async (
+    payload: import("./types").TaxonomyMappingPayload
+  ): Promise<JsonDocument<import("./types").TaxonomyMappingPayload>> =>
+    shouldUseRemoteOrTauri()
+      ? callIpc("upsert_taxonomy_mapping", { payload })
+      : devUpsert("taxonomy_mappings", payload, `${payload.entity_type}:${payload.entity_id}`),
+  getTaxonomyMapping: async (
+    entityType: string,
+    entityId: string
+  ): Promise<JsonDocument<import("./types").TaxonomyMappingPayload> | null> =>
+    shouldUseRemoteOrTauri()
+      ? callIpc("get_taxonomy_mapping", { entityType, entityId })
+      : (devReadTable<import("./types").TaxonomyMappingPayload>("taxonomy_mappings").find(
+          (d) => d.payload.entity_type === entityType && d.payload.entity_id === entityId
+        ) ?? null),
+  searchByTaxonomy: async (
+    filter: import("./types").TaxonomySearchFilter
+  ): Promise<JsonDocument<import("./types").TaxonomyMappingPayload>[]> => {
+    if (shouldUseRemoteOrTauri()) return callIpc("search_by_taxonomy", { filter });
+    const rows = devReadTable<import("./types").TaxonomyMappingPayload>("taxonomy_mappings");
+    return rows.filter((r) => {
+      if (filter.entity_type && r.payload.entity_type !== filter.entity_type) return false;
+      if (filter.board) {
+        const b = filter.board.toUpperCase();
+        const orgMatch = r.payload.organisational_framework.board.toUpperCase() === b;
+        const tgtMatch = (r.payload.target_frameworks || []).some((t) => t.board.toUpperCase() === b);
+        if (!orgMatch && !tgtMatch) return false;
+      }
+      return true;
+    });
+  },
+
+  generateDialCode: async (input: {
+    target_entity_type: string;
+    target_entity_id: string;
+    label: string;
+    board_code?: string | null;
+    grade?: string | null;
+    subject_code?: string | null;
+  }): Promise<JsonDocument<import("./types").DialCodePayload>> => {
+    if (shouldUseRemoteOrTauri()) return callIpc("generate_dial_code", { input });
+    const existing = devReadTable<import("./types").DialCodePayload>("dial_codes").find(
+      (d) =>
+        d.payload.target_entity_type === input.target_entity_type &&
+        d.payload.target_entity_id === input.target_entity_id &&
+        d.payload.status === "active"
+    );
+    if (existing) return existing;
+    const b2 = (input.board_code || "MC").replace(/[^A-Z0-9]/gi, "").toUpperCase().slice(0, 2).padEnd(2, "X");
+    const g2 = (input.grade || "00").replace(/\D/g, "").slice(0, 2).padStart(2, "0");
+    const s3 = (input.subject_code || "GEN").replace(/[^A-Z]/gi, "").toUpperCase().slice(0, 3).padEnd(3, "X");
+    const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    let rand4 = "";
+    for (let i = 0; i < 4; i++) rand4 += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return devUpsert<import("./types").DialCodePayload>("dial_codes", {
+      code: `MC-${b2}${g2}-${s3}-${rand4}`,
+      target_entity_type: input.target_entity_type,
+      target_entity_id: input.target_entity_id,
+      label: input.label,
+      board_code: input.board_code ?? null,
+      grade: input.grade ?? null,
+      subject_code: input.subject_code ?? null,
+      status: "active",
+      scan_count: 0,
+      last_scanned_at: null,
+    });
+  },
+  resolveDialCode: async (
+    code: string
+  ): Promise<JsonDocument<import("./types").DialCodePayload> | null> => {
+    if (shouldUseRemoteOrTauri()) return callIpc("resolve_dial_code", { code });
+    const norm = code.trim().toUpperCase();
+    return (
+      devReadTable<import("./types").DialCodePayload>("dial_codes").find(
+        (d) => d.payload.code === norm
+      ) ?? null
+    );
+  },
+  listDialCodes: async (
+    targetEntityType?: string
+  ): Promise<JsonDocument<import("./types").DialCodePayload>[]> => {
+    if (shouldUseRemoteOrTauri()) {
+      return callIpc("list_dial_codes", { targetEntityType: targetEntityType ?? null });
+    }
+    const rows = devReadTable<import("./types").DialCodePayload>("dial_codes");
+    return targetEntityType
+      ? rows.filter((d) => d.payload.target_entity_type === targetEntityType)
+      : rows;
+  },
+  revokeDialCode: async (id: string): Promise<boolean> => {
+    if (shouldUseRemoteOrTauri()) return callIpc("revoke_dial_code", { id });
+    const rows = devReadTable<import("./types").DialCodePayload>("dial_codes");
+    const found = rows.find((d) => d.id === id);
+    if (!found) return false;
+    devUpsert("dial_codes", { ...found.payload, status: "revoked" }, id);
+    return true;
+  },
+
+  upsertContentCollection: async (
+    payload: import("./types").ContentCollectionPayload,
+    id?: string
+  ): Promise<JsonDocument<import("./types").ContentCollectionPayload>> =>
+    callIpc("upsert_content_collection", { id: id ?? null, payload }),
+  listContentCollections: async (
+    collectionKind?: string
+  ): Promise<JsonDocument<import("./types").ContentCollectionPayload>[]> =>
+    callIpc("list_content_collections", { collectionKind: collectionKind ?? null }),
+  deleteContentCollection: async (id: string): Promise<boolean> =>
+    callIpc("delete_content_collection", { id }),
+
+  upsertCourseBatch: async (
+    payload: import("./types").CourseBatchPayload,
+    id?: string
+  ): Promise<JsonDocument<import("./types").CourseBatchPayload>> =>
+    callIpc("upsert_course_batch", { id: id ?? null, payload }),
+  enrollBatchLearners: async (
+    batchId: string,
+    learners: Array<{ learner_id: string; learner_type: string; learner_name: string }>
+  ): Promise<JsonDocument<import("./types").CourseBatchPayload>> =>
+    callIpc("enroll_batch_learners", { batchId, learners }),
+  listCourseBatches: async (
+    collectionId?: string
+  ): Promise<JsonDocument<import("./types").CourseBatchPayload>[]> =>
+    callIpc("list_course_batches", { collectionId: collectionId ?? null }),
+  evaluateBatchCompletion: async (batchId: string): Promise<{
+    batch_id: string;
+    completed_count: number;
+    merit_count: number;
+    cpd_entries_logged: number;
+    credentials_issued: number;
+  }> => callIpc("evaluate_batch_completion", { batchId }),
+
+  exportQumlQuestionSet: async (params: {
+    setName: string;
+    questionIds: string[];
+    boardCode?: string | null;
+    gradeLevel?: number | null;
+    subjectCode?: string | null;
+  }): Promise<Record<string, unknown>> =>
+    callIpc("export_quml_question_set", params),
+  importQumlQuestionSet: async (
+    rawJson: string,
+    commit: boolean
+  ): Promise<import("./types").QumlImportResult> =>
+    callIpc("import_quml_question_set", { rawJson, commit }),
+
+  ensureSchoolSigningKey: async (): Promise<import("./types").IssuerKeySummary> =>
+    callIpc("ensure_school_signing_key"),
+  exportIssuerPublicKey: async (): Promise<Record<string, unknown>> =>
+    callIpc("export_issuer_public_key"),
+  issueCredential: async (input: {
+    credential_type: string;
+    recipient_type: string;
+    recipient_id: string;
+    recipient_name: string;
+    title: string;
+    description?: string;
+    source_batch_id?: string | null;
+    source_collection_id?: string | null;
+    score_percent?: number | null;
+    cpd_hours?: number | null;
+  }): Promise<JsonDocument<import("./types").IssuedCredentialPayload>> =>
+    callIpc("issue_credential", { input }),
+  verifyCredential: async (
+    certCode: string
+  ): Promise<import("./types").CredentialVerificationResult> =>
+    callIpc("verify_credential", { certCode }),
+  revokeCredential: async (certCode: string, reason: string): Promise<boolean> =>
+    callIpc("revoke_credential", { certCode, reason }),
+  renderCredentialCertificateSvg: async (
+    certCode: string,
+    verifyBaseUrl?: string
+  ): Promise<string> =>
+    callIpc("render_credential_certificate_svg", {
+      certCode,
+      verifyBaseUrl: verifyBaseUrl ?? null,
+    }),
+  exportCredentialCertificatePdf: async (
+    certCode: string,
+    outPath: string,
+    verifyBaseUrl?: string
+  ): Promise<string> =>
+    callIpc("export_credential_certificate_pdf", {
+      certCode,
+      outPath,
+      verifyBaseUrl: verifyBaseUrl ?? null,
+    }),
+  getLearnerPassbook: async (
+    recipientType: string,
+    recipientId: string
+  ): Promise<import("./types").LearnerPassbookData> =>
+    callIpc("get_learner_passbook", { recipientType, recipientId }),
+
+  upsertMlProgram: async (
+    payload: import("./types").MlProgramPayload,
+    id?: string
+  ): Promise<JsonDocument<import("./types").MlProgramPayload>> =>
+    callIpc("upsert_ml_program", { id: id ?? null, payload }),
+  listMlPrograms: async (): Promise<JsonDocument<import("./types").MlProgramPayload>[]> =>
+    callIpc("list_ml_programs"),
+  upsertMlProject: async (
+    payload: import("./types").MlProjectPayload,
+    id?: string
+  ): Promise<JsonDocument<import("./types").MlProjectPayload>> =>
+    callIpc("upsert_ml_project", { id: id ?? null, payload }),
+  listMlProjects: async (
+    programId?: string
+  ): Promise<JsonDocument<import("./types").MlProjectPayload>[]> =>
+    callIpc("list_ml_projects", { programId: programId ?? null }),
+  upsertMlObservationSurvey: async (
+    payload: import("./types").MlObservationSurveyPayload,
+    id?: string
+  ): Promise<JsonDocument<import("./types").MlObservationSurveyPayload>> =>
+    callIpc("upsert_ml_observation_survey", { id: id ?? null, payload }),
+  listMlObservationsSurveys: async (
+    entryKind?: string
+  ): Promise<JsonDocument<import("./types").MlObservationSurveyPayload>[]> =>
+    callIpc("list_ml_observations_surveys", { entryKind: entryKind ?? null }),
+  createImprovementProjectFromObservation: async (
+    observationId: string,
+    ownerId: string,
+    dueDate?: string
+  ): Promise<JsonDocument<import("./types").MlProjectPayload>> =>
+    callIpc("create_improvement_project_from_observation", {
+      observationId,
+      ownerId,
+      dueDate: dueDate ?? null,
+    }),
+  escalateObservationToCapa: async (
+    observationId: string,
+    ownerId: string,
+    dueDate: string,
+    severity?: string
+  ): Promise<Record<string, unknown>> =>
+    callIpc("escalate_observation_to_capa", {
+      observationId,
+      ownerId,
+      dueDate,
+      severity: severity ?? "minor",
+    }),
+
+  getTelemetrySettings: async (): Promise<import("./types").TelemetrySettings> =>
+    callIpc("get_telemetry_settings"),
+  updateTelemetrySettings: async (
+    settings: import("./types").TelemetrySettings
+  ): Promise<import("./types").TelemetrySettings> =>
+    callIpc("update_telemetry_settings", { settings }),
+  logTelemetryEvent: async (
+    event: import("./types").TelemetryEventInput
+  ): Promise<void> => {
+    try {
+      await callIpc("log_telemetry_event", { event });
+    } catch {
+      // Telemetry is strictly best-effort and never blocks UX
+    }
+  },
+  pruneTelemetryEvents: async (retentionDays?: number): Promise<number> =>
+    callIpc("prune_telemetry_events", { retentionDays: retentionDays ?? null }),
+  purgeAllTelemetry: async (): Promise<number> => callIpc("purge_all_telemetry"),
+  getTelemetrySummary: async (days?: number): Promise<import("./types").TelemetrySummary> =>
+    callIpc("get_telemetry_summary", { days: days ?? 30 }),
+
+  submitAssetForReview: async (params: {
+    entityType: string;
+    entityId: string;
+    title: string;
+    department?: string;
+    comment?: string;
+  }): Promise<JsonDocument<import("./types").SourcingReviewPayload>> =>
+    callIpc("submit_asset_for_review", params),
+  transitionSourcingReview: async (
+    reviewId: string,
+    nextStage: string,
+    comment: string
+  ): Promise<JsonDocument<import("./types").SourcingReviewPayload>> =>
+    callIpc("transition_sourcing_review", { reviewId, nextStage, comment }),
+  listSourcingReviews: async (
+    stage?: string
+  ): Promise<JsonDocument<import("./types").SourcingReviewPayload>[]> =>
+    callIpc("list_sourcing_reviews", { stage: stage ?? null }),
+
+  upsertFormConfig: async (
+    payload: import("./types").FormConfigPayload
+  ): Promise<JsonDocument<import("./types").FormConfigPayload>> =>
+    callIpc("upsert_form_config", { payload }),
+  getFormConfig: async (
+    formKey: string
+  ): Promise<JsonDocument<import("./types").FormConfigPayload> | null> =>
+    callIpc("get_form_config", { formKey }),
+  listFormConfigs: async (
+    moduleScope?: string
+  ): Promise<JsonDocument<import("./types").FormConfigPayload>[]> =>
+    callIpc("list_form_configs", { moduleScope: moduleScope ?? null }),
+
+  listChatbotFlows: async (): Promise<JsonDocument<import("./types").ChatbotFlowPayload>[]> =>
+    callIpc("list_chatbot_flows"),
+  stepChatbotFlow: async (
+    flowKey: string,
+    currentNodeId?: string | null,
+    userInput?: string | null
+  ): Promise<import("./types").ChatbotStepResult> =>
+    callIpc("step_chatbot_flow", {
+      flowKey,
+      currentNodeId: currentNodeId ?? null,
+      userInput: userInput ?? null,
+    }),
 
   lanDiscoverHosts: async (timeoutMs?: number): Promise<DiscoveredLanHost[]> =>
     callIpc("lan_discover_hosts", { timeoutMs: timeoutMs ?? 1500 }),

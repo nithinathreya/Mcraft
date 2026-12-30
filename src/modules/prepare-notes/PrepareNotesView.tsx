@@ -9,12 +9,14 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  QrCode,
   Users,
   X,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
+import { DialCodeBadge } from "@/components/common/DialCodeBadge";
 import { IndicDictionaryModal } from "@/components/indic/IndicDictionaryModal";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import { EdgeCollabProvider, type CollabPeer } from "@/lib/yjsEdgeProvider";
@@ -228,6 +230,22 @@ export const PrepareNotesView: React.FC = () => {
 
   // Sprint timer
   const [sprintSecondsLeft, setSprintSecondsLeft] = useState(0);
+  const [noteDial, setNoteDial] = useState<import("@/lib/types").JsonDocument<import("@/lib/types").DialCodePayload> | null>(null);
+
+  useEffect(() => {
+    const id = activeNoteId;
+    if (!id) {
+      setNoteDial(null);
+      return;
+    }
+    tauriApi
+      .listDialCodes("note")
+      .then((list) => {
+        const hit = list.find((d) => d.payload.target_entity_id === id && d.payload.status === "active") ?? null;
+        setNoteDial(hit);
+      })
+      .catch(() => {});
+  }, [activeNoteId]);
   const [sprintRunning, setSprintRunning] = useState(false);
   const [sprintStartWords, setSprintStartWords] = useState(0);
 
@@ -724,6 +742,40 @@ export const PrepareNotesView: React.FC = () => {
 
           {/* Right Zone: <= 6 Primary Controls */}
           <div className="flex items-center gap-1.5 shrink-0">
+            {activeNote &&
+              (noteDial && noteDial.payload.target_entity_id === activeNote.id ? (
+                <DialCodeBadge
+                  code={noteDial.payload.code}
+                  label={activeNote.payload.title}
+                  scanCount={noteDial.payload.scan_count}
+                  onRemove={async () => {
+                    await tauriApi.revokeDialCode(noteDial.id).catch(() => {});
+                    setNoteDial(null);
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const created = await tauriApi.generateDialCode({
+                        target_entity_type: "note",
+                        target_entity_id: activeNote.id,
+                        label: activeNote.payload.title,
+                        subject_code: activeNote.payload.subject_code || "GEN",
+                      });
+                      setNoteDial(created);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                  title="Generate offline DIAL QR code for this note"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">DIAL QR</span>
+                </button>
+              ))}
             {sprintSecondsLeft > 0 && (
               <span
                 style={{ backgroundColor: theme.accentSoft, color: theme.accent }}

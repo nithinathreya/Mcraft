@@ -29,6 +29,9 @@ import { WeightedGradebookTab } from "./WeightedGradebookTab";
 import { CompletionProgressStrip } from "./CompletionProgressStrip";
 import { PeerWorkshopPanel } from "./PeerWorkshopPanel";
 import { ClassForumTab } from "./ClassForumTab";
+import { CollectionsTab } from "./CollectionsTab";
+import { CourseBatchesTab } from "./CourseBatchesTab";
+import { LearnerPassbookDrawer } from "./LearnerPassbookDrawer";
 import { ClassroomLanModal } from "@/modules/classroom-lan/ClassroomLanModal";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { useAppStore } from "@/store/appStore";
@@ -90,8 +93,16 @@ export const CoursesView: React.FC = () => {
     | "gradebook"
     | "peer_workshop"
     | "forum"
+    | "collections"
+    | "batches"
     | "badges"
   >("tree");
+  const [passbookTarget, setPassbookTarget] = useState<{
+    type: "student" | "teacher";
+    id: string;
+    name: string;
+  } | null>(null);
+  const [passbookStudentId, setPassbookStudentId] = useState<string>("");
   const [lanModalOpen, setLanModalOpen] = useState(false);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [newClassOpen, setNewClassOpen] = useState(false);
@@ -685,6 +696,8 @@ const EXTRA_SUBJECT_PRESETS = [
             label: "Curriculum",
             items: [
               { id: "tree", label: "NEP Course Tree", description: "Units, chapters & Bagless Day activities", icon: BookOpen },
+              { id: "collections", label: "Collections", description: "Nested textbooks, playlists & CPD courses", icon: Layers },
+              { id: "batches", label: "Course Batches", description: "Cohorts, rules & NEP 50h CPD auto-log", icon: Users },
               { id: "competencies", label: "NCF-SE Matrix", description: "Competency mapping & learning outcomes", icon: LayoutGrid },
             ],
           },
@@ -798,6 +811,49 @@ const EXTRA_SUBJECT_PRESETS = [
                   </div>
                 );
               })}
+
+              {/* Direct top-level shortcuts for Sunbird Collections, Batches & Learner Passbook */}
+              <button
+                type="button"
+                onClick={() => setActiveTab("collections")}
+                className={`inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border px-3 py-1.5 text-xs font-medium transition ${
+                  activeTab === "collections"
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                    : "border-[var(--accent-primary)]/30 bg-[var(--accent-subtle)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--text-on-accent)]"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Collections
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("batches")}
+                className={`inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border px-3 py-1.5 text-xs font-medium transition ${
+                  activeTab === "batches"
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                    : "border-[var(--accent-primary)]/30 bg-[var(--accent-subtle)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--text-on-accent)]"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                Batches &amp; CPD
+              </button>
+              {students.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const first = students[0];
+                    setPassbookTarget({
+                      type: "student",
+                      id: first.id,
+                      name: first.payload.full_name,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40 hover:bg-[var(--bg-hover)]"
+                >
+                  <Award className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                  Passbook
+                </button>
+              )}
             </div>
 
             {activeItem && activeGroup && (
@@ -2027,8 +2083,57 @@ const EXTRA_SUBJECT_PRESETS = [
         <ClassForumTab forumId={`forum_${activeClassId}`} />
       )}
 
+      {activeTab === "collections" && <CollectionsTab />}
+
+      {activeTab === "batches" && <CourseBatchesTab />}
+
       {activeTab === "exam_results" && (
-        <ExamResultsVerificationPanel students={students} />
+        <div className="space-y-3">
+          {students.length > 0 && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <select
+                aria-label="Select student for Learner Passbook"
+                value={passbookStudentId || students[0].id}
+                onChange={(e) => setPassbookStudentId(e.target.value)}
+                className="h-8 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)]"
+              >
+                {students.map((stu) => (
+                  <option key={stu.id} value={stu.id}>
+                    {stu.payload.roll_no ? `#${stu.payload.roll_no} ` : ""}
+                    {stu.payload.full_name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen =
+                    students.find((s) => s.id === passbookStudentId) ?? students[0];
+                  setPassbookTarget({
+                    type: "student",
+                    id: chosen.id,
+                    name: chosen.payload.full_name,
+                  });
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              >
+                <Award className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                Open Learner Passbook
+              </button>
+            </div>
+          )}
+          <ExamResultsVerificationPanel students={students} />
+        </div>
+      )}
+
+      {passbookTarget && (
+        <LearnerPassbookDrawer
+          open={true}
+          onClose={() => setPassbookTarget(null)}
+          recipientType={passbookTarget.type}
+          recipientId={passbookTarget.id}
+          recipientName={passbookTarget.name}
+        />
       )}
 
       <ClassroomLanModal

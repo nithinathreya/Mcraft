@@ -75,6 +75,17 @@ pub enum Table {
     PyqPapers,
     SyllabusChapters,
     GeneratedExamPapers,
+    TaxonomyMappings,
+    DialCodes,
+    ContentCollections,
+    CourseBatches,
+    IssuedCredentials,
+    MlPrograms,
+    MlProjects,
+    MlObservationsSurveys,
+    SourcingReviews,
+    FormConfigs,
+    ChatbotFlows,
 }
 
 impl Table {
@@ -130,6 +141,17 @@ impl Table {
             Table::PyqPapers => "pyq_papers",
             Table::SyllabusChapters => "syllabus_chapters",
             Table::GeneratedExamPapers => "generated_exam_papers",
+            Table::TaxonomyMappings => "taxonomy_mappings",
+            Table::DialCodes => "dial_codes",
+            Table::ContentCollections => "content_collections",
+            Table::CourseBatches => "course_batches",
+            Table::IssuedCredentials => "issued_credentials",
+            Table::MlPrograms => "ml_programs",
+            Table::MlProjects => "ml_projects",
+            Table::MlObservationsSurveys => "ml_observations_surveys",
+            Table::SourcingReviews => "sourcing_reviews",
+            Table::FormConfigs => "form_configs",
+            Table::ChatbotFlows => "chatbot_flows",
         }
     }
 }
@@ -251,9 +273,73 @@ pub fn list_json_raw(pool: &DbPool, table: Table) -> Result<Vec<RawJsonDocument>
 }
 
 pub fn delete_by_id(pool: &DbPool, table: Table, id: &str) -> Result<bool, AppError> {
-    let conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
+    let mut conn = pool.get().map_err(|e| AppError::Database(e.to_string()))?;
+    let tx = conn.transaction()?;
     let sql = format!("DELETE FROM {t} WHERE id = ?1", t = table.as_str());
-    let rows = conn.execute(&sql, params![id])?;
+    let rows = tx.execute(&sql, params![id])?;
+    if rows > 0 {
+        let _ = tx.execute("DELETE FROM global_search_fts WHERE entity_id = ?1", params![id]);
+        match table {
+            Table::TestsExams => {
+                tx.execute("DELETE FROM test_submissions WHERE test_id = ?1", params![id])?;
+                let _ = tx.execute(
+                    "DELETE FROM dial_codes WHERE target_entity_type = 'test_exam' AND target_entity_id = ?1",
+                    params![id],
+                );
+                let _ = tx.execute(
+                    "DELETE FROM taxonomy_mappings WHERE entity_type = 'test_exam' AND entity_id = ?1",
+                    params![id],
+                );
+                let _ = tx.execute(
+                    "DELETE FROM sourcing_reviews WHERE entity_type = 'test_exam' AND entity_id = ?1",
+                    params![id],
+                );
+            }
+            Table::Questions => {
+                let _ = tx.execute(
+                    "DELETE FROM dial_codes WHERE target_entity_type = 'question' AND target_entity_id = ?1",
+                    params![id],
+                );
+                let _ = tx.execute(
+                    "DELETE FROM taxonomy_mappings WHERE entity_type = 'question' AND entity_id = ?1",
+                    params![id],
+                );
+                // Scrub deleted question ID from all tests_exams sections so no paper has dangling refs
+                let exam_rows: Vec<(String, String)> = {
+                    let mut stmt = tx.prepare("SELECT id, payload FROM tests_exams")?;
+                    let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    mapped.filter_map(Result::ok).collect()
+                };
+                let now = Utc::now().to_rfc3339();
+                for (exam_id, raw_payload) in exam_rows {
+                    if let Ok(mut val) = serde_json::from_str::<Value>(&raw_payload) {
+                        let mut changed = false;
+                        if let Some(secs) = val.get_mut("sections").and_then(|s| s.as_array_mut()) {
+                            for sec in secs {
+                                if let Some(qids) = sec.get_mut("question_ids").and_then(|q| q.as_array_mut()) {
+                                    let before = qids.len();
+                                    qids.retain(|q| q.as_str() != Some(id));
+                                    if qids.len() != before {
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        if changed {
+                            if let Ok(updated_json) = serde_json::to_string(&val) {
+                                let _ = tx.execute(
+                                    "UPDATE tests_exams SET payload = ?1, updated_at = ?2 WHERE id = ?3",
+                                    params![updated_json, now, exam_id],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    tx.commit()?;
     Ok(rows > 0)
 }
 

@@ -87,6 +87,14 @@ pub const BLOCKED_LAN_COMMANDS: &[&str] = &[
     "mount_external_markdown_folder",
     "sync_notes_vault_to_folder",
     "purge_student_data",
+    "ensure_school_signing_key",
+    "export_issuer_public_key",
+    "issue_credential",
+    "revoke_credential",
+    "update_telemetry_settings",
+    "purge_all_telemetry",
+    "upsert_form_config",
+    "upsert_chatbot_flow",
 ];
 
 fn arg_str<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {

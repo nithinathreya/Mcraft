@@ -7,6 +7,10 @@ interface StandaloneExportModalProps {
   onClose: () => void;
   testId: string;
   examTitle: string;
+  questionIds?: string[];
+  boardCode?: string | null;
+  gradeLevel?: number | null;
+  subjectCode?: string | null;
   onToast: (msg: string) => void;
 }
 
@@ -15,9 +19,14 @@ export const StandaloneExportModal: React.FC<StandaloneExportModalProps> = ({
   onClose,
   testId,
   examTitle,
+  questionIds,
+  boardCode,
+  gradeLevel,
+  subjectCode,
   onToast,
 }) => {
   const [setLabels, setSetLabels] = useState("Set A, Set B, Set C");
+  const [qumlScope, setQumlScope] = useState<"exam" | "bank">("exam");
   const [busy, setBusy] = useState(false);
 
   if (!open) return null;
@@ -90,6 +99,42 @@ export const StandaloneExportModal: React.FC<StandaloneExportModalProps> = ({
     }
   };
 
+  const handleExportQuml = async () => {
+    setBusy(true);
+    try {
+      let targetIds: string[];
+      if (qumlScope === "exam" && questionIds && questionIds.length > 0) {
+        targetIds = questionIds;
+      } else {
+        const qs = await tauriApi.listQuestions();
+        targetIds = qs.map((q) => q.id);
+      }
+      if (targetIds.length === 0) {
+        onToast("No questions available to export as QuML.");
+        return;
+      }
+      const quml = await tauriApi.exportQumlQuestionSet({
+        setName: examTitle || "MCraft Question Set",
+        questionIds: targetIds,
+        boardCode: boardCode ?? null,
+        gradeLevel: gradeLevel ?? null,
+        subjectCode: subjectCode ?? null,
+      });
+      const blob = new Blob([JSON.stringify(quml, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeBase}.quml.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast(`Exported ${targetIds.length} question(s) in QuML v1.1 JSON format.`);
+    } catch (err) {
+      onToast(`QuML export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
       <div className="w-full max-w-lg rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-2xl">
@@ -155,6 +200,49 @@ export const StandaloneExportModal: React.FC<StandaloneExportModalProps> = ({
               className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" /> Export JSON
+            </button>
+          </div>
+
+          <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--text-primary)]">
+                QuML v1.1 JSON (DIKSHA / Sunbird)
+              </span>
+              <div className="inline-flex rounded border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setQumlScope("exam")}
+                  className={`rounded px-2 py-0.5 font-medium ${
+                    qumlScope === "exam"
+                      ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  This Paper ({questionIds?.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQumlScope("bank")}
+                  className={`rounded px-2 py-0.5 font-medium ${
+                    qumlScope === "bank"
+                      ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  All Bank
+                </button>
+              </div>
+            </div>
+            <p className="text-[var(--text-secondary)]">
+              Preserves KaTeX formulas, Indic Unicode, Bloom&apos;s level, NCERT LO codes &amp; numerical tolerances.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleExportQuml}
+              className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Export QuML
             </button>
           </div>
         </div>

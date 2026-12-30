@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { SpellCheck2, ListPlus, BookOpen, Plus, Save, Trash2, ChevronDown, Check } from "lucide-react";
+import { SpellCheck2, ListPlus, BookOpen, Plus, Save, Trash2, ChevronDown, Check, Tag, QrCode } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
+import { TaxonomyTagModal } from "@/components/common/TaxonomyTagModal";
+import { DialCodeBadge } from "@/components/common/DialCodeBadge";
 import { tauriApi } from "@/lib/tauriApi";
 import type {
   GlossaryEntryPayload,
@@ -22,6 +24,8 @@ export const StudyPlanView: React.FC = () => {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [taxOpen, setTaxOpen] = useState(false);
+  const [activeDial, setActiveDial] = useState<import("@/lib/types").DialCodePayload | null>(null);
 
   const [newTerm, setNewTerm] = useState("");
   const [newTrans, setNewTrans] = useState("");
@@ -321,6 +325,37 @@ export const StudyPlanView: React.FC = () => {
           <SaveStatusBadge status={saveStatus} lastSavedAt={lastSavedAt} onRetry={persistActivePlan} />
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {activeDoc && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTaxOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-0.5 font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                >
+                  <Tag className="h-3 w-3" /> Tag Boards
+                </button>
+                {activeDial ? (
+                  <DialCodeBadge code={activeDial.code} label={activeDoc.payload.title} scanCount={activeDial.scan_count} />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const doc = await tauriApi.generateDialCode({
+                        target_entity_type: "study_plan",
+                        target_entity_id: activeDoc.id,
+                        label: activeDoc.payload.title,
+                        board_code: activeDoc.payload.board_code || "CBSE",
+                        subject_code: activeDoc.payload.subject_code || "GEN",
+                      });
+                      setActiveDial(doc.payload);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-0.5 font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                  >
+                    <QrCode className="h-3 w-3" /> DIAL QR
+                  </button>
+                )}
+              </>
+            )}
             <span className="rounded-full bg-[var(--bg-active)] px-2.5 py-0.5 font-medium text-[var(--accent-primary)]">
               Grade {report.flesch_kincaid_grade.toFixed(1)}
             </span>
@@ -573,6 +608,19 @@ export const StudyPlanView: React.FC = () => {
         onCancel={() => setDeleteConfirmOpen(false)}
         onConfirm={handleDeletePlan}
       />
+      {activeDoc && (
+        <TaxonomyTagModal
+          open={taxOpen}
+          onClose={() => setTaxOpen(false)}
+          entityType="study_plan"
+          entityId={activeDoc.id}
+          entityLabel={activeDoc.payload.title}
+          defaultOrg={{
+            board: activeDoc.payload.board_code || "CBSE",
+            subject: activeDoc.payload.subject_code || "MATH",
+          }}
+        />
+      )}
     </div>
   );
 };

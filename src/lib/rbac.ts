@@ -73,6 +73,10 @@ export function isCoordinatorRole(session: ActiveUserSession | null | undefined)
   return session?.role === "principal" || session?.role === "hod";
 }
 
+export function canReviewSourcedAssets(session: ActiveUserSession | null | undefined): boolean {
+  return session?.role === "principal" || session?.role === "hod";
+}
+
 export function isTeacherView(session: ActiveUserSession | null | undefined): boolean {
   if (!session) return false;
   return (

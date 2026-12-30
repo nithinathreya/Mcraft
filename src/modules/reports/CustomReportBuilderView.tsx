@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { FileBarChart2, Plus, ChevronDown, Check } from "lucide-react";
+import { FileBarChart2, Plus, ChevronDown, Check, Activity } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { tauriApi } from "@/lib/tauriApi";
-import type { InterventionLogPayload, JsonDocument } from "@/lib/types";
+import type { InterventionLogPayload, JsonDocument, TelemetrySummary } from "@/lib/types";
 
 interface CustomReportBuilderViewProps {
   studentId?: string;
@@ -20,10 +20,15 @@ export const CustomReportBuilderView: React.FC<CustomReportBuilderViewProps> = (
   );
   const [followUp, setFollowUp] = useState("");
   const [typeMenuOpen, setTypeMenuOpen] = useState(false);
+  const [tel, setTel] = useState<TelemetrySummary | null>(null);
 
   const load = useCallback(async () => {
-    const list = await tauriApi.listInterventionLogs(studentId || undefined);
+    const [list, summary] = await Promise.all([
+      tauriApi.listInterventionLogs(studentId || undefined),
+      tauriApi.getTelemetrySummary(30).catch(() => null),
+    ]);
     setLogs(list);
+    setTel(summary);
   }, [studentId]);
 
   useEffect(() => {
@@ -48,6 +53,49 @@ export const CustomReportBuilderView: React.FC<CustomReportBuilderViewProps> = (
 
   return (
     <div className="space-y-4 text-xs">
+      {/* Local DPDP-Compliant Engagement & Item Analysis Report */}
+      <SurfaceCard className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <Activity className="h-4 w-4 text-[var(--accent-primary)]" />
+            <span>Engagement &amp; Item Analysis (Local Telemetry — 30d)</span>
+          </div>
+          <span className="rounded-full bg-[var(--accent-subtle)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+            Zero Cloud Egress
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+            <div className="text-[10px] uppercase text-[var(--text-muted)]">Total Events</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">{tel?.total_events ?? 0}</div>
+          </div>
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+            <div className="text-[10px] uppercase text-[var(--text-muted)]">Quiz Assessments</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">{tel?.assess_count ?? 0}</div>
+          </div>
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+            <div className="text-[10px] uppercase text-[var(--text-muted)]">DIAL QR Scans</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">{tel?.dial_scans ?? 0}</div>
+          </div>
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+            <div className="text-[10px] uppercase text-[var(--text-muted)]">Teacher CPD Hours</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums">{tel?.cpd_hours_total ?? 0}h</div>
+          </div>
+        </div>
+        {tel && tel.by_module.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {tel.by_module.map((m) => (
+              <span
+                key={m.module_id}
+                className="rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px]"
+              >
+                {m.module_id}: <strong>{m.event_count}</strong>
+              </span>
+            ))}
+          </div>
+        )}
+      </SurfaceCard>
+
       <SurfaceCard className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold">

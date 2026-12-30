@@ -110,17 +110,35 @@ export const EomsImprovementTab: React.FC<{
         </button>
 
         <div className="space-y-2 pt-2">
-          {capas.map((c) => (
-            <div key={c.id} className="rounded border border-[var(--border-subtle)] p-2.5 text-xs">
-              <div className="flex justify-between font-medium">
-                <span>{String(c.payload.title ?? c.id)}</span>
-                <span className="text-[var(--accent-primary)]">{String(c.payload.status ?? "open")}</span>
+          {capas.map((c) => {
+            const isFromObs = c.payload.source_kind === "manage_learn_observation";
+            return (
+              <div key={c.id} className="rounded border border-[var(--border-subtle)] p-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span>{String(c.payload.title ?? c.id)}</span>
+                    {isFromObs && (
+                      <span className="rounded-full border border-amber-400/50 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                        Manage Learn Observation
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[var(--accent-primary)]">{String(c.payload.status ?? "open")}</span>
+                </div>
+                {isFromObs && Boolean(c.payload.source_observation_id) && (
+                  <div className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
+                    Linked Observation ID: {String(c.payload.source_observation_id)}
+                  </div>
+                )}
+                {Boolean(c.payload.description) && (
+                  <div className="mt-1 text-[var(--text-secondary)]">{String(c.payload.description)}</div>
+                )}
+                {Boolean(c.payload.root_cause) && (
+                  <div className="mt-1 text-[var(--text-secondary)]">RCA: {String(c.payload.root_cause)}</div>
+                )}
               </div>
-              {Boolean(c.payload.root_cause) && (
-                <div className="mt-1 text-[var(--text-secondary)]">RCA: {String(c.payload.root_cause)}</div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </SurfaceCard>
 

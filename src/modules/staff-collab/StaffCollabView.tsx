@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { Cloud, MessageSquare, StickyNote } from "lucide-react";
+import { Cloud, FileCheck2, MessageSquare, StickyNote } from "lucide-react";
 import { tauriApi } from "@/lib/tauriApi";
 import { useAppStore } from "@/store/appStore";
 import { StaffChatTab } from "./StaffChatTab";
 import { StaffStickiesTab } from "./StaffStickiesTab";
+import { ReviewQueueTab } from "./ReviewQueueTab";
 
 export const StaffCollabView: React.FC = () => {
   const setActiveModule = useAppStore((s) => s.setActiveModule);
   const transportMode = useAppStore((s) => s.transportMode);
   const lanHostRunning = useAppStore((s) => Boolean(s.lanHost?.running));
   const isLanMode = transportMode !== "local_tauri" || lanHostRunning;
-  const [tab, setTab] = useState<"chat" | "stickies">("chat");
+  const [tab, setTab] = useState<"chat" | "stickies" | "review">("chat");
   const [edgeConfigured, setEdgeConfigured] = useState(false);
 
   useEffect(() => {
@@ -58,7 +59,7 @@ export const StaffCollabView: React.FC = () => {
               onClick={() => setTab("chat")}
               className={`inline-flex h-7 items-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] px-3 font-medium ${
                 tab === "chat"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
@@ -70,12 +71,24 @@ export const StaffCollabView: React.FC = () => {
               onClick={() => setTab("stickies")}
               className={`inline-flex h-7 items-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] px-3 font-medium ${
                 tab === "stickies"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               <StickyNote className="h-3.5 w-3.5" />
               Stickies Board
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("review")}
+              className={`inline-flex h-7 items-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] px-3 font-medium ${
+                tab === "review"
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <FileCheck2 className="h-3.5 w-3.5" />
+              Content Review
             </button>
           </div>
         </div>
@@ -83,8 +96,10 @@ export const StaffCollabView: React.FC = () => {
 
       {tab === "chat" ? (
         <StaffChatTab edgeConfigured={edgeConfigured} />
-      ) : (
+      ) : tab === "stickies" ? (
         <StaffStickiesTab />
+      ) : (
+        <ReviewQueueTab />
       )}
     </div>
   );

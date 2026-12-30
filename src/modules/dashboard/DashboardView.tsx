@@ -58,7 +58,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
   const coordinatorView = isCoordinatorRole(activeSession);
 
   const [data, setData] = useState<DashboardBootstrap | null>(null);
+  const [telSummary, setTelSummary] = useState<import("@/lib/types").TelemetrySummary | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    tauriApi
+      .getTelemetrySummary(30)
+      .then(setTelSummary)
+      .catch(() => setTelSummary(null));
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const appliedPrefsRef = useRef(false);
   const notifiedReadyRef = useRef(false);
@@ -627,6 +635,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onReady }) => {
               ))}
             </div>
           )}
+        </SurfaceCard>
+
+        {/* Sunbird ED Indian Education Standards Quick Strip */}
+        <SurfaceCard className="p-4 lg:col-span-12">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Education Standards &amp; Offline Telemetry (30d)
+              </h3>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                DIAL QR Scans: <strong className="tabular-nums text-[var(--text-primary)]">{telSummary?.dial_scans ?? 0}</strong>
+                {" • "}
+                QuML Assessments: <strong className="tabular-nums text-[var(--text-primary)]">{telSummary?.assess_count ?? 0}</strong>
+                {" • "}
+                NEP 2020 CPD Hours: <strong className="tabular-nums text-[var(--text-primary)]">{telSummary?.cpd_hours_total ?? 0}h</strong>
+                {" • "}
+                Local Events: <strong className="tabular-nums text-[var(--text-primary)]">{telSummary?.total_events ?? 0}</strong>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveModule("courses")}
+                className="rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/30 bg-[var(--accent-subtle)] px-2.5 py-1 font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--text-on-accent)]"
+              >
+                Collections &amp; Batches
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModule("ncert-hub")}
+                className="rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]"
+              >
+                DIAL QR &amp; Boards
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModule("staff-collab")}
+                className="rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]"
+              >
+                Content Review
+              </button>
+              {canAccessModule(activeSession, "eoms") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    useAppStore.getState().setEomsActiveTab("programs");
+                    setActiveModule("eoms");
+                  }}
+                  className="rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  School Programs
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveModule("reports")}
+                className="rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]"
+              >
+                Telemetry Report
+              </button>
+            </div>
+          </div>
         </SurfaceCard>
 
         {/* At-Risk Radar */}

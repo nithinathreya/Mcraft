@@ -22,6 +22,7 @@ pub mod security_cmd;
 pub mod slideshow_cmd;
 pub mod stardict_cmd;
 pub mod study_plan_cmd;
+pub mod sunbird_cmd;
 pub mod test_ocr_cmd;
 pub mod timetable_cmd;
 pub mod timetable_studio_cmd;

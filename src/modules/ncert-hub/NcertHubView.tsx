@@ -20,10 +20,17 @@ import {
   Trash2,
   Loader2,
   StickyNote,
+  QrCode,
+  Tag,
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import * as pdfjsLib from "pdfjs-dist";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { QrStickerSheetModal } from "@/components/common/QrStickerSheetModal";
+import { TaxonomyTagModal } from "@/components/common/TaxonomyTagModal";
+import { TaxonomyChipBar } from "@/components/common/TaxonomyChipBar";
+import { DialCodeBadge } from "@/components/common/DialCodeBadge";
+import { useAppStore } from "@/store/appStore";
 import { PdfAnnotationStudio } from "@/components/pdf/PdfAnnotationStudio";
 import { resolveProofreadLayoutRows } from "@/components/pdf/layoutGeometry";
 import { renderPdfMathHtml } from "@/components/pdf/pdfMathFormat";
@@ -66,10 +73,16 @@ const CATALOG_BATCH_SIZE = 48;
 
 interface NcertBookCardProps {
   book: JsonDocument<NcertBookPayload>;
+  taxonomy?: import("@/lib/types").TaxonomyMappingPayload;
+  dial?: import("@/lib/types").DialCodePayload;
+  lanBaseUrl?: string;
   onOpen: (book: JsonDocument<NcertBookPayload>) => void;
+  onTag: (book: JsonDocument<NcertBookPayload>) => void;
+  onDialQr: (book: JsonDocument<NcertBookPayload>) => void;
+  onRemoveDial: (bookId: string) => void;
 }
 
-const NcertBookCard: React.FC<NcertBookCardProps> = React.memo(({ book, onOpen }) => {
+const NcertBookCard: React.FC<NcertBookCardProps> = React.memo(({ book, taxonomy, dial, lanBaseUrl, onOpen, onTag, onDialQr, onRemoveDial }) => {
   const hlCount = book.payload.highlights?.length ?? 0;
   const mkCount = book.payload.markups?.length ?? 0;
   const noteCount = book.payload.annotations.length;
@@ -95,16 +108,48 @@ const NcertBookCard: React.FC<NcertBookCardProps> = React.memo(({ book, onOpen }
               </span>
             )}
           </p>
+          {(taxonomy || dial) && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {taxonomy && <TaxonomyChipBar mapping={taxonomy} compact />}
+              {dial && (
+                <DialCodeBadge
+                  code={dial.code}
+                  label={book.payload.book_title}
+                  lanBaseUrl={lanBaseUrl}
+                  scanCount={dial.scan_count}
+                  onRemove={() => onRemoveDial(book.id)}
+                />
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-          <button
-            type="button"
-            onClick={() => openExternalUrl(book.payload.ncert_portal_url)}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] hover:underline"
-          >
-            NCERT Portal <ExternalLink className="h-3 w-3" />
-          </button>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openExternalUrl(book.payload.ncert_portal_url)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] hover:underline"
+            >
+              Portal <ExternalLink className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onTag(book)}
+              className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              title="Map NCERT book to CBSE / State Boards"
+            >
+              <Tag className="h-2.5 w-2.5" /> Boards
+            </button>
+            <button
+              type="button"
+              onClick={() => onDialQr(book)}
+              className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              title="Generate offline DIAL QR code"
+            >
+              <QrCode className="h-2.5 w-2.5" /> DIAL
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => onOpen(book)}
@@ -122,13 +167,19 @@ NcertBookCard.displayName = "NcertBookCard";
 
 interface NcertCatalogGridProps {
   books: JsonDocument<NcertBookPayload>[];
+  taxMap: Record<string, import("@/lib/types").TaxonomyMappingPayload>;
+  dialMap: Record<string, import("@/lib/types").DialCodePayload>;
+  lanBaseUrl?: string;
   visibleCount: number;
   onLoadMore: () => void;
   onOpenBook: (book: JsonDocument<NcertBookPayload>) => void;
+  onTagBook: (book: JsonDocument<NcertBookPayload>) => void;
+  onDialBook: (book: JsonDocument<NcertBookPayload>) => void;
+  onRemoveDial: (bookId: string) => void;
 }
 
 const NcertCatalogGrid: React.FC<NcertCatalogGridProps> = React.memo(
-  ({ books, visibleCount, onLoadMore, onOpenBook }) => {
+  ({ books, taxMap, dialMap, lanBaseUrl, visibleCount, onLoadMore, onOpenBook, onTagBook, onDialBook, onRemoveDial }) => {
     const sentinelRef = useRef<HTMLDivElement | null>(null);
     const hasMore = visibleCount < books.length;
     const shown = useMemo(() => books.slice(0, visibleCount), [books, visibleCount]);
@@ -153,7 +204,17 @@ const NcertCatalogGrid: React.FC<NcertCatalogGridProps> = React.memo(
       <>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {shown.map((book) => (
-            <NcertBookCard key={book.id} book={book} onOpen={onOpenBook} />
+            <NcertBookCard
+              key={book.id}
+              book={book}
+              taxonomy={taxMap[book.id]}
+              dial={dialMap[book.id]}
+              lanBaseUrl={lanBaseUrl}
+              onOpen={onOpenBook}
+              onTag={onTagBook}
+              onDialQr={onDialBook}
+              onRemoveDial={onRemoveDial}
+            />
           ))}
         </div>
         {hasMore && (
@@ -183,6 +244,9 @@ export const NcertHubView: React.FC = () => {
   const [classMenuOpen, setClassMenuOpen] = useState(false);
   const [subjectMenuOpen, setSubjectMenuOpen] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState<string>("All");
+  const [selectedBoard, setSelectedBoard] = useState<string>("All");
+  const [taxMap, setTaxMap] = useState<Record<string, import("@/lib/types").TaxonomyMappingPayload>>({});
+  const [dialMap, setDialMap] = useState<Record<string, import("@/lib/types").DialCodePayload>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [visibleCount, setVisibleCount] = useState(CATALOG_BATCH_SIZE);
@@ -333,10 +397,17 @@ export const NcertHubView: React.FC = () => {
     return books.filter((b) => {
       if (selectedGrade !== "all" && b.payload.grade_level !== selectedGrade) return false;
       if (selectedSubject !== "All" && b.payload.subject_category !== selectedSubject) return false;
+      if (selectedBoard !== "All") {
+        const tm = taxMap[b.id];
+        const hit =
+          tm?.organisational_framework.board === selectedBoard ||
+          tm?.target_frameworks.some((tf) => tf.board === selectedBoard);
+        if (!hit) return false;
+      }
       if (q && !(searchIndex.get(b.id) ?? "").includes(q)) return false;
       return true;
     });
-  }, [books, selectedGrade, selectedSubject, deferredSearchQuery, searchIndex]);
+  }, [books, selectedGrade, selectedSubject, selectedBoard, taxMap, deferredSearchQuery, searchIndex]);
 
   useEffect(() => {
     setVisibleCount(CATALOG_BATCH_SIZE);
@@ -740,6 +811,101 @@ export const NcertHubView: React.FC = () => {
   const colorObj = (id: string) =>
     HIGHLIGHT_COLORS.find((c) => c.id === id) ?? HIGHLIGHT_COLORS[0];
 
+  const [taxBook, setTaxBook] = useState<JsonDocument<NcertBookPayload> | null>(null);
+  const [qrSheetOpen, setQrSheetOpen] = useState(false);
+  const [dialCodes, setDialCodes] = useState<import("@/lib/types").DialCodePayload[]>([]);
+  const [dialDocs, setDialDocs] = useState<JsonDocument<import("@/lib/types").DialCodePayload>[]>([]);
+  const [dialDocIdByBook, setDialDocIdByBook] = useState<Record<string, string>>({});
+  const [dialError, setDialError] = useState<string | null>(null);
+  const lanHostUrl = useAppStore((s) => s.lanHost?.url ?? undefined);
+
+  const refreshSunbirdMeta = useCallback(async () => {
+    const [taxDocs, bookDialDocs] = await Promise.all([
+      tauriApi.searchByTaxonomy({ entity_type: "ncert_book" }).catch(() => []),
+      tauriApi.listDialCodes("ncert_book").catch(() => []),
+    ]);
+    const tMap: Record<string, import("@/lib/types").TaxonomyMappingPayload> = {};
+    for (const d of taxDocs) tMap[d.payload.entity_id] = d.payload;
+    setTaxMap(tMap);
+    const dMap: Record<string, import("@/lib/types").DialCodePayload> = {};
+    const idMap: Record<string, string> = {};
+    for (const d of bookDialDocs) {
+      if (d.payload.status === "active") {
+        dMap[d.payload.target_entity_id] = d.payload;
+        idMap[d.payload.target_entity_id] = d.id;
+      }
+    }
+    setDialMap(dMap);
+    setDialDocIdByBook(idMap);
+  }, []);
+
+  useEffect(() => {
+    void refreshSunbirdMeta();
+  }, [refreshSunbirdMeta]);
+
+  const openQrSheet = useCallback(async () => {
+    try {
+      setDialError(null);
+      const list = await tauriApi.listDialCodes();
+      const active = list.filter((d) => d.payload.status === "active");
+      setDialDocs(active);
+      setDialCodes(active.map((d) => d.payload));
+      setQrSheetOpen(true);
+    } catch (e) {
+      setDialError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  const handleMintBookDial = useCallback(async (book: JsonDocument<NcertBookPayload>) => {
+    try {
+      setDialError(null);
+      await tauriApi.generateDialCode({
+        target_entity_type: "ncert_book",
+        target_entity_id: book.id,
+        label: book.payload.book_title,
+        board_code: "NCERT",
+        grade: String(book.payload.grade_level),
+        subject_code: book.payload.subject_category,
+      });
+      await refreshSunbirdMeta();
+      const list = await tauriApi.listDialCodes().catch(() => []);
+      const active = list.filter((d) => d.payload.status === "active");
+      setDialDocs(active);
+      setDialCodes(active.map((d) => d.payload));
+      setQrSheetOpen(true);
+    } catch (e) {
+      setDialError(e instanceof Error ? e.message : String(e));
+    }
+  }, [refreshSunbirdMeta]);
+
+  const handleRemoveBookDial = useCallback(async (bookId: string) => {
+    const id = dialDocIdByBook[bookId];
+    if (!id) return;
+    try {
+      setDialError(null);
+      await tauriApi.revokeDialCode(id);
+      await refreshSunbirdMeta();
+      setDialDocs((prev) => prev.filter((d) => d.id !== id));
+      setDialCodes((prev) => prev.filter((p) => p.code !== dialMap[bookId]?.code));
+    } catch (e) {
+      setDialError(e instanceof Error ? e.message : String(e));
+    }
+  }, [dialDocIdByBook, dialMap, refreshSunbirdMeta]);
+
+  const handleRemoveQrSheetItem = useCallback(async (item: import("@/lib/types").DialCodePayload) => {
+    const doc = dialDocs.find((d) => d.payload.code === item.code);
+    if (!doc) return;
+    try {
+      setDialError(null);
+      await tauriApi.revokeDialCode(doc.id);
+      await refreshSunbirdMeta();
+      setDialDocs((prev) => prev.filter((d) => d.id !== doc.id));
+      setDialCodes((prev) => prev.filter((p) => p.code !== item.code));
+    } catch (e) {
+      setDialError(e instanceof Error ? e.message : String(e));
+    }
+  }, [dialDocs, refreshSunbirdMeta]);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
@@ -754,19 +920,46 @@ export const NcertHubView: React.FC = () => {
             {loadingBooks ? "Loading NCERT catalog…" : `${books.length} books`} • In-app reader with highlights &amp; markup
           </p>
         </div>
-        <div className="relative w-full shrink-0 sm:w-64">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search book title or subject…"
-            className="h-8 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-focus)] focus:outline-none"
-          />
+        <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
+          <button
+            type="button"
+            onClick={() => void openQrSheet()}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+          >
+            <QrCode className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span className="hidden sm:inline">Print QR Sheet</span>
+          </button>
+          <div className="relative flex-1 sm:w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search book title or subject…"
+              className="h-8 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-focus)] focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
       {/* Class Filter — Compact Single-Row Dropdown with 3x4 Grid Popover */}
       <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Filter by Target Board"
+          value={selectedBoard}
+          onChange={(e) => setSelectedBoard(e.target.value)}
+          className="h-8 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-0 text-xs font-medium leading-8 text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        >
+          <option value="All">All Boards (Cross-Board)</option>
+          <option value="NCERT">NCERT</option>
+          <option value="CBSE">CBSE</option>
+          <option value="ICSE">ICSE</option>
+          <option value="KA_KSEAB">Karnataka KSEAB</option>
+          <option value="TN_SCERT">Tamil Nadu SCERT</option>
+          <option value="MH_MSBSHSE">Maharashtra MSBSHSE</option>
+          <option value="KL_SCERT">Kerala SCERT</option>
+          <option value="UP_MSP">UP MSP</option>
+          <option value="NIOS">NIOS</option>
+        </select>
         <div className="relative">
           <button
             type="button"
@@ -908,6 +1101,19 @@ export const NcertHubView: React.FC = () => {
         )}
       </div>
 
+      {dialError && (
+        <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] px-3.5 py-2 text-xs text-[var(--status-danger)]">
+          <span>DIAL QR error: {dialError}</span>
+          <button
+            type="button"
+            onClick={() => setDialError(null)}
+            className="rounded px-2 py-0.5 font-medium hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {loadingBooks ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3" aria-busy="true">
           {Array.from({ length: 6 }, (_, i) => (
@@ -935,11 +1141,41 @@ export const NcertHubView: React.FC = () => {
       ) : (
         <NcertCatalogGrid
           books={filtered}
+          taxMap={taxMap}
+          dialMap={dialMap}
+          lanBaseUrl={lanHostUrl}
           visibleCount={visibleCount}
           onLoadMore={handleLoadMoreBooks}
           onOpenBook={openBookReader}
+          onTagBook={setTaxBook}
+          onDialBook={(b) => void handleMintBookDial(b)}
+          onRemoveDial={(bookId) => void handleRemoveBookDial(bookId)}
         />
       )}
+
+      {taxBook && (
+        <TaxonomyTagModal
+          open={true}
+          onClose={() => setTaxBook(null)}
+          entityType="ncert_book"
+          entityId={taxBook.id}
+          entityLabel={taxBook.payload.book_title}
+          defaultOrg={{
+            board: "NCERT",
+            grade: String(taxBook.payload.grade_level),
+            subject: taxBook.payload.subject_category,
+          }}
+          onSaved={() => void refreshSunbirdMeta()}
+        />
+      )}
+
+      <QrStickerSheetModal
+        open={qrSheetOpen}
+        onClose={() => setQrSheetOpen(false)}
+        items={dialCodes}
+        lanBaseUrl={lanHostUrl}
+        onRemoveItem={(item) => void handleRemoveQrSheetItem(item)}
+      />
 
       {/* Full-Screen In-App NCERT Reader with Markup & Highlight */}
       {activeBook && (

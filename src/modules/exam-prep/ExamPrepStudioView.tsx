@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   History,
   Play,
+  QrCode,
   RefreshCw,
   Settings2,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { DialCodeBadge } from "@/components/common/DialCodeBadge";
 import { MathText } from "@/components/pdf/MathText";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import { useAppStore } from "@/store/appStore";
@@ -152,7 +154,23 @@ export const ExamPrepStudioView: React.FC = () => {
   const [activePaper, setActivePaper] = useState<JsonDocument<GeneratedPaperRecord> | null>(null);
   const [history, setHistory] = useState<JsonDocument<GeneratedPaperRecord>[]>([]);
   const [cbtTestId, setCbtTestId] = useState<string | null>(null);
+  const [paperDial, setPaperDial] = useState<JsonDocument<import("@/lib/types").DialCodePayload> | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activePaper?.id) {
+      setPaperDial(null);
+      return;
+    }
+    const targetId = activePaper.id;
+    tauriApi
+      .listDialCodes("exam_paper")
+      .then((list) => {
+        const hit = list.find((d) => d.payload.target_entity_id === targetId && d.payload.status === "active") ?? null;
+        setPaperDial(hit);
+      })
+      .catch(() => {});
+  }, [activePaper?.id]);
   const toastTimerRef = useRef<number | null>(null);
   const historySeqRef = useRef(0);
 
@@ -293,9 +311,45 @@ export const ExamPrepStudioView: React.FC = () => {
 
   const handleSendToTestMaker = async (paperId: string, paperCode: string) => {
     try {
-      await tauriApi.sendExamPaperToTestMaker(paperId);
+      const store = useAppStore.getState();
+      // Resolve corresponding class from courses_classes matching the paper's grade/board
+      let targetClassId: string | null = null;
+      const paperMeta =
+        activePaper?.id === paperId
+          ? activePaper.payload
+          : history.find((h) => h.id === paperId)?.payload;
+      const rawGrade = paperMeta?.grade_or_exam ?? examMode;
+      const parsedGrade =
+        Number.parseInt(rawGrade, 10) ||
+        (/10/.test(rawGrade) ? 10 : /11/.test(rawGrade) ? 11 : 12);
+      const boardUp = (paperMeta?.board_code ?? boardCode).toUpperCase();
+      try {
+        const clsList = await tauriApi.listClasses();
+        const activeClasses = clsList.filter((c) => c.payload.is_archived === 0);
+        const preferredCurrent = activeClasses.find(
+          (c) => c.id === store.activeClassId && c.payload.grade_level === parsedGrade
+        );
+        const exactBoard = activeClasses.find((c) => {
+          const cb = (c.payload.board_code || "").toUpperCase();
+          return (
+            c.payload.grade_level === parsedGrade &&
+            Boolean(cb) &&
+            (cb === boardUp || boardUp.startsWith(cb) || cb.startsWith(boardUp))
+          );
+        });
+        const sameGrade = activeClasses.find((c) => c.payload.grade_level === parsedGrade);
+        targetClassId = preferredCurrent?.id ?? exactBoard?.id ?? sameGrade?.id ?? null;
+      } catch {
+        targetClassId = null;
+      }
+
+      const testId = await tauriApi.sendExamPaperToTestMaker(paperId, targetClassId);
+      if (targetClassId) {
+        store.setActiveClassId(targetClassId);
+      }
+      store.setPendingTestExamId(testId);
       showToast(`Sent ${paperCode} to Test Maker.`);
-      useAppStore.getState().setActiveModule("tests");
+      store.setActiveModule("tests");
     } catch (err) {
       showToast(`Could not send to Test Maker: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -567,6 +621,41 @@ export const ExamPrepStudioView: React.FC = () => {
                       <FileSpreadsheet className="h-3.5 w-3.5" />
                       Send to Test Maker
                     </button>
+                    {paperDial && paperDial.payload.target_entity_id === activePaper.id ? (
+                      <DialCodeBadge
+                        code={paperDial.payload.code}
+                        label={activePaper.payload.title}
+                        scanCount={paperDial.payload.scan_count}
+                        onRemove={async () => {
+                          await tauriApi.revokeDialCode(paperDial.id).catch(() => {});
+                          setPaperDial(null);
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const created = await tauriApi.generateDialCode({
+                              target_entity_type: "exam_paper",
+                              target_entity_id: activePaper.id,
+                              label: activePaper.payload.title,
+                              board_code: boardCode,
+                              grade: examMode === "10" ? "10" : "12",
+                              subject_code: subjectCode,
+                            });
+                            setPaperDial(created);
+                            showToast(`Minted DIAL QR ${created.payload.code}`);
+                          } catch (e) {
+                            showToast(e instanceof Error ? e.message : String(e));
+                          }
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        DIAL QR
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleExportPdfs(true, true)}

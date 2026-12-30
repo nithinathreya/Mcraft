@@ -211,3 +211,304 @@ fn test_vacuum_into_hot_backup() {
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(&backup_path);
 }
+
+#[test]
+fn test_v21_sunbird_migration_taxonomy_and_telemetry_pruning() {
+    use crate::commands::sunbird_cmd::{
+        log_telemetry_internal, prune_telemetry_events_pool, pseudonymize_actor,
+        search_taxonomy_pool, TaxonomySearchFilter,
+    };
+    use crate::domain::sunbird::{FrameworkRef, TaxonomyMappingPayload, TelemetryEventInput};
+    use crate::storage::migrations::LATEST_SCHEMA_VERSION;
+
+    let db_path = temp_db_path("v21_sunbird");
+    let pool = init_pool(&db_path, TEST_KEY.to_string()).expect("init pool");
+    let conn = pool.get().expect("conn");
+    let ver: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .expect("user_version");
+    assert_eq!(ver, LATEST_SCHEMA_VERSION);
+    assert_eq!(ver, 21);
+    drop(conn);
+
+    // Dual-framework cross-board search (NCERT book tagged to CBSE + KA_KSEAB)
+    let mapping = TaxonomyMappingPayload {
+        entity_type: "ncert_book".into(),
+        entity_id: "ncert_sci_10".into(),
+        primary_category: "eTextbook".into(),
+        additional_categories: vec!["Revision Guide".into()],
+        audience_type: "student".into(),
+        program_tags: vec!["Board Exam 2027".into()],
+        learning_outcomes: vec!["SC1001".into()],
+        organisational_framework: FrameworkRef {
+            board: "NCERT".into(),
+            medium: "English".into(),
+            grade: "10".into(),
+            subject: "Science".into(),
+        },
+        target_frameworks: vec![
+            FrameworkRef {
+                board: "CBSE".into(),
+                medium: "English".into(),
+                grade: "10".into(),
+                subject: "Science".into(),
+            },
+            FrameworkRef {
+                board: "KA_KSEAB".into(),
+                medium: "Kannada".into(),
+                grade: "10".into(),
+                subject: "Science".into(),
+            },
+        ],
+    };
+    upsert_json(&pool, Table::TaxonomyMappings, "tax_1", 1, &mapping).expect("save taxonomy");
+
+    let hits_cbse = search_taxonomy_pool(
+        &pool,
+        &TaxonomySearchFilter {
+            board: Some("CBSE".into()),
+            ..Default::default()
+        },
+    )
+    .expect("search cbse");
+    assert_eq!(hits_cbse.len(), 1);
+    let hits_ka = search_taxonomy_pool(
+        &pool,
+        &TaxonomySearchFilter {
+            board: Some("KA_KSEAB".into()),
+            ..Default::default()
+        },
+    )
+    .expect("search ka");
+    assert_eq!(hits_ka.len(), 1);
+
+    // Telemetry pseudonymization & retention pruning
+    let h1 = pseudonymize_actor("salt_a", "teacher_42");
+    let h2 = pseudonymize_actor("salt_b", "teacher_42");
+    assert_ne!(h1, h2);
+    assert!(!h1.contains("teacher_42"));
+
+    log_telemetry_internal(
+        &pool,
+        "teacher_42",
+        &TelemetryEventInput {
+            eid: "ASSESS".into(),
+            module_id: "tests".into(),
+            object_type: Some("quiz".into()),
+            object_id: Some("q1".into()),
+            duration_ms: 1200,
+            edata: json!({ "score": 80 }),
+        },
+    )
+    .expect("log telemetry");
+    // Insert one expired row (400 days old)
+    let conn = pool.get().expect("conn");
+    let old_ts = chrono::Utc::now().timestamp_millis() - (400_i64 * 86_400_000);
+    conn.execute(
+        "INSERT INTO telemetry_events (id, eid, actor_hash, module_id, duration_ms, edata_json, ets)
+         VALUES ('old_1', 'START', ?1, 'dashboard', 0, '{}', ?2)",
+        rusqlite::params![h1, old_ts],
+    )
+    .expect("insert old");
+    drop(conn);
+
+    let pruned = prune_telemetry_events_pool(&pool, 180).expect("prune");
+    assert_eq!(pruned, 1);
+    let conn = pool.get().expect("conn");
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM telemetry_events", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(remaining, 1);
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[test]
+fn test_delete_test_exam_and_question_cascades_in_db() {
+    use crate::domain::sunbird::{
+        DialCodePayload, FrameworkRef, SourcingReviewPayload, TaxonomyMappingPayload,
+    };
+    use crate::domain::test_exam::{
+        QuestionPayload, QuizRuntimeConfig, TestExamPayload, TestSection, TestSubmissionPayload,
+    };
+    use crate::storage::repo::{delete_by_id, get_json, upsert_json, Table};
+
+    let db_path = temp_db_path("cascade");
+    let pool = init_pool(&db_path, TEST_KEY.to_string()).expect("init pool");
+
+    // Seed two questions and one class-scoped exam referencing both
+    for qid in ["q_keep", "q_del"] {
+        upsert_json(
+            &pool,
+            Table::Questions,
+            qid,
+            1,
+            &QuestionPayload {
+                grade_level: 10,
+                subject_code: "MATH".into(),
+                question_type: "mcq_single".into(),
+                difficulty: "medium".into(),
+                blooms_level: "apply".into(),
+                language_code: "en".into(),
+                ncert_chapter_id: None,
+                marks: 2.0,
+                stem: format!("Stem {qid}"),
+                options: vec!["A".into(), "B".into()],
+                answer_key: "A".into(),
+                rubric_keywords: vec![],
+                version: 1,
+                status: "ready".into(),
+                parent_question_id: None,
+                correct_option_indices: vec![0],
+                code_block: None,
+                code_language: None,
+                explanation: None,
+                image_relpath: None,
+                bank_id: None,
+                category_id: None,
+                tags: vec![],
+                ncert_lo_code: None,
+                secondary_language_code: None,
+                secondary_stem: None,
+                secondary_options: vec![],
+                numerical_answer: None,
+                numerical_tolerance: None,
+                matching_pairs: vec![],
+            },
+        )
+        .expect("insert q");
+    }
+
+    upsert_json(
+        &pool,
+        Table::TestsExams,
+        "exam_c1",
+        1,
+        &TestExamPayload {
+            title: "Class 10-A Unit Test".into(),
+            class_id: "cls_10a".into(),
+            subject_code: "MATH".into(),
+            exam_date: "2026-12-30".into(),
+            duration_minutes: 45,
+            max_marks: 4.0,
+            status: "draft".into(),
+            instructions: vec![],
+            sections: vec![TestSection {
+                name: "Section A".into(),
+                description: "Questions".into(),
+                question_ids: vec!["q_keep".into(), "q_del".into()],
+            }],
+            quiz_config: QuizRuntimeConfig::default(),
+        },
+    )
+    .expect("insert exam");
+
+    // Seed dependent rows for exam_c1
+    upsert_json(
+        &pool,
+        Table::TestSubmissions,
+        "sub_1",
+        1,
+        &TestSubmissionPayload {
+            test_id: "exam_c1".into(),
+            student_id: "stu_1".into(),
+            source_pdf_path: String::new(),
+            ocr_languages: vec!["eng".into()],
+            review_status: "graded".into(),
+            answers: vec![],
+            total_score: 2.0,
+            max_score: 4.0,
+            graded_by: "teacher".into(),
+            graded_at: None,
+            workflow: None,
+            page_markups: vec![],
+            ocr_engine_used: None,
+            detected_scripts: vec![],
+        },
+    )
+    .expect("insert sub");
+
+    upsert_json(
+        &pool,
+        Table::DialCodes,
+        "dial_exam",
+        1,
+        &DialCodePayload {
+            code: "MC-CB10-MAT-9K2P".into(),
+            target_entity_type: "test_exam".into(),
+            target_entity_id: "exam_c1".into(),
+            label: "Class 10-A Unit Test".into(),
+            board_code: Some("CBSE".into()),
+            grade: Some("10".into()),
+            subject_code: Some("MATH".into()),
+            status: "active".into(),
+            scan_count: 0,
+            last_scanned_at: None,
+        },
+    )
+    .expect("insert dial");
+
+    upsert_json(
+        &pool,
+        Table::TaxonomyMappings,
+        "tax_exam",
+        1,
+        &TaxonomyMappingPayload {
+            entity_type: "test_exam".into(),
+            entity_id: "exam_c1".into(),
+            primary_category: "Question Set".into(),
+            additional_categories: vec![],
+            audience_type: "student".into(),
+            program_tags: vec![],
+            learning_outcomes: vec![],
+            organisational_framework: FrameworkRef {
+                board: "CBSE".into(),
+                medium: "English".into(),
+                grade: "10".into(),
+                subject: "MATH".into(),
+            },
+            target_frameworks: vec![],
+        },
+    )
+    .expect("insert tax");
+
+    upsert_json(
+        &pool,
+        Table::SourcingReviews,
+        "rev_exam",
+        1,
+        &SourcingReviewPayload {
+            entity_type: "test_exam".into(),
+            entity_id: "exam_c1".into(),
+            title: "Class 10-A Unit Test".into(),
+            stage: "submitted".into(),
+            contributor_id: "t1".into(),
+            contributor_name: "Teacher".into(),
+            reviewer_id: None,
+            department: Some("MATH".into()),
+            history: vec![],
+        },
+    )
+    .expect("insert review");
+
+    // 1. Delete question q_del and confirm exam_c1 sections are scrubbed
+    assert!(delete_by_id(&pool, Table::Questions, "q_del").expect("del q"));
+    let updated_exam: TestExamPayload = get_json(&pool, Table::TestsExams, "exam_c1")
+        .expect("get exam")
+        .expect("exam exists")
+        .payload;
+    assert_eq!(updated_exam.sections[0].question_ids, vec!["q_keep".to_string()]);
+    assert!(get_json::<QuestionPayload>(&pool, Table::Questions, "q_del").expect("get").is_none());
+
+    // 2. Delete exam_c1 and confirm all dependent rows are removed from DB
+    assert!(delete_by_id(&pool, Table::TestsExams, "exam_c1").expect("del exam"));
+    assert!(get_json::<TestExamPayload>(&pool, Table::TestsExams, "exam_c1").expect("get").is_none());
+    assert!(get_json::<TestSubmissionPayload>(&pool, Table::TestSubmissions, "sub_1").expect("get").is_none());
+    assert!(get_json::<DialCodePayload>(&pool, Table::DialCodes, "dial_exam").expect("get").is_none());
+    assert!(get_json::<TaxonomyMappingPayload>(&pool, Table::TaxonomyMappings, "tax_exam").expect("get").is_none());
+    assert!(get_json::<SourcingReviewPayload>(&pool, Table::SourcingReviews, "rev_exam").expect("get").is_none());
+
+    // q_keep must remain untouched in questions table
+    assert!(get_json::<QuestionPayload>(&pool, Table::Questions, "q_keep").expect("get").is_some());
+
+    let _ = std::fs::remove_file(&db_path);
+}

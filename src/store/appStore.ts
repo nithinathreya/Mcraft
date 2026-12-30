@@ -14,7 +14,8 @@ export type EomsTabId =
   | "support"
   | "operations"
   | "audit"
-  | "improvement";
+  | "improvement"
+  | "programs";
 
 export type ModuleId =
   | "dashboard"
@@ -112,6 +113,8 @@ interface AppStoreState {
   setVaultUnlocked: (unlocked: boolean) => void;
   activeClassId: string;
   setActiveClassId: (id: string) => void;
+  pendingTestExamId: string | null;
+  setPendingTestExamId: (id: string | null) => void;
   eomsActiveTab: EomsTabId;
   setEomsActiveTab: (tab: EomsTabId) => void;
   // In-memory ONLY per DPDP Act 2023 (never persisted to localStorage)
@@ -179,6 +182,8 @@ export const useAppStore = create<AppStoreState>((set) => ({
     writeCachedUiPrefs({ activeClassId });
     set({ activeClassId });
   },
+  pendingTestExamId: null,
+  setPendingTestExamId: (pendingTestExamId) => set({ pendingTestExamId }),
   eomsActiveTab: "readiness",
   setEomsActiveTab: (eomsActiveTab) => set({ eomsActiveTab }),
   activeSession: null,

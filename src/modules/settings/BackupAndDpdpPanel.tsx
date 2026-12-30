@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { ShieldCheck, Download, Trash2, ChevronDown, Check } from "lucide-react";
+import { ShieldCheck, Download, Trash2, ChevronDown, Check, KeyRound, Activity } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
 import { tauriApi } from "@/lib/tauriApi";
-import type { JsonDocument, StudentPayload } from "@/lib/types";
+import type { IssuerKeySummary, JsonDocument, StudentPayload, TelemetrySettings, TelemetrySummary } from "@/lib/types";
 
 export const BackupAndDpdpPanel: React.FC = () => {
   const [students, setStudents] = useState<JsonDocument<StudentPayload>[]>([]);
@@ -10,13 +11,49 @@ export const BackupAndDpdpPanel: React.FC = () => {
   const [reason, setReason] = useState("Parent DPDP erasure request");
   const [toast, setToast] = useState<string | null>(null);
   const [studentMenuOpen, setStudentMenuOpen] = useState(false);
+  const [telSettings, setTelSettings] = useState<TelemetrySettings>({ enabled: true, retention_days: 180 });
+  const [telSummary, setTelSummary] = useState<TelemetrySummary | null>(null);
+  const [signingKey, setSigningKey] = useState<IssuerKeySummary | null>(null);
+  const [confirmPurge, setConfirmPurge] = useState(false);
 
   useEffect(() => {
     tauriApi
       .listStudents()
       .then(setStudents)
       .catch(() => {});
+    tauriApi.getTelemetrySettings().then(setTelSettings).catch(() => {});
+    tauriApi.getTelemetrySummary(30).then(setTelSummary).catch(() => {});
+    tauriApi.ensureSchoolSigningKey().then(setSigningKey).catch(() => {});
   }, []);
+
+  const saveTelemetry = async (next: TelemetrySettings) => {
+    try {
+      const saved = await tauriApi.updateTelemetrySettings(next);
+      setTelSettings(saved);
+      setToast("Updated local telemetry preferences.");
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handlePurgeTelemetry = async () => {
+    const deleted = await tauriApi.purgeAllTelemetry();
+    setConfirmPurge(false);
+    setTelSummary(await tauriApi.getTelemetrySummary(30).catch(() => null));
+    setToast(`Purged ${deleted} local telemetry event(s).`);
+  };
+
+  const handleExportPublicKey = async () => {
+    const doc = await tauriApi.exportIssuerPublicKey();
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "mcraft-issuer-public-key.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    setToast("Exported school Ed25519 issuer public key JSON.");
+  };
 
   const handleExport = async () => {
     if (!studentId) return;
@@ -153,6 +190,86 @@ export const BackupAndDpdpPanel: React.FC = () => {
           <Trash2 className="h-3.5 w-3.5 shrink-0" /> Anonymize PII
         </button>
       </div>
+
+      {/* School Ed25519 Signing Key */}
+      <div className="border-t border-[var(--border-subtle)] pt-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+            <KeyRound className="h-4 w-4 text-[var(--accent-primary)]" />
+            <span>School Ed25519 Signing Key (Offline Verifiable Credentials)</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleExportPublicKey()}
+            className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+          >
+            <Download className="h-3 w-3" /> Export Public Key JSON
+          </button>
+        </div>
+        {signingKey && (
+          <div className="mt-1.5 font-mono text-[11px] text-[var(--text-secondary)]">
+            Fingerprint: {signingKey.fingerprint} · Algorithm: {signingKey.algorithm} · Stored inside SQLCipher vault
+          </div>
+        )}
+      </div>
+
+      {/* Local DPDP-Compliant Telemetry Ring Buffer */}
+      <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+            <Activity className="h-4 w-4 text-[var(--accent-primary)]" />
+            <span>Local Telemetry (Zero Cloud Egress · Salted Pseudonyms)</span>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+            <input
+              type="checkbox"
+              checked={telSettings.enabled}
+              onChange={(e) => void saveTelemetry({ ...telSettings, enabled: e.target.checked })}
+              className="accent-[var(--accent-primary)]"
+            />
+            Enabled
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
+          <label className="inline-flex items-center gap-1.5">
+            Retention:
+            <select
+              value={telSettings.retention_days}
+              onChange={(e) =>
+                void saveTelemetry({ ...telSettings, retention_days: Number(e.target.value) })
+              }
+              className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-0.5"
+            >
+              <option value={30}>30 days</option>
+              <option value={90}>90 days</option>
+              <option value={180}>180 days</option>
+              <option value={365}>365 days</option>
+            </select>
+          </label>
+          {telSummary && (
+            <span>
+              30d events: <strong>{telSummary.total_events}</strong> · DIAL scans:{" "}
+              <strong>{telSummary.dial_scans}</strong> · CPD hrs:{" "}
+              <strong>{telSummary.cpd_hours_total}</strong>
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setConfirmPurge(true)}
+            className="ms-auto rounded border border-[var(--status-danger)]/50 px-2.5 py-0.5 text-[11px] font-medium text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)]"
+          >
+            Purge Telemetry History
+          </button>
+        </div>
+      </div>
+
+      <ConfirmDeleteModal
+        open={confirmPurge}
+        onCancel={() => setConfirmPurge(false)}
+        onConfirm={() => void handlePurgeTelemetry()}
+        title="Purge Local Telemetry History"
+        description="This permanently removes all pseudonymized local telemetry events from SQLCipher. Academic records and grades are untouched."
+      />
     </SurfaceCard>
   );
 };

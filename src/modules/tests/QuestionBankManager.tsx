@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Database, Download, Upload, Plus, Search, ChevronDown, Check } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { MathText } from "@/components/pdf/MathText";
 import { tauriApi } from "@/lib/tauriApi";
 import type { JsonDocument, QuestionBankPayload, QuestionPayload } from "@/lib/types";
 
@@ -9,6 +10,10 @@ export const QuestionBankManager: React.FC = () => {
   const [activeBankId, setActiveBankId] = useState<string>("");
   const [newBankName, setNewBankName] = useState("");
   const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<string>("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [programTagFilter, setProgramTagFilter] = useState<string>("");
+  const [taxonomyMatchedBankIds, setTaxonomyMatchedBankIds] = useState<Set<string> | null>(null);
   const [results, setResults] = useState<JsonDocument<QuestionPayload>[]>([]);
   const [interopText, setInteropText] = useState("");
   const [interopMode, setInteropMode] = useState<"xml" | "gift">("xml");
@@ -18,8 +23,7 @@ export const QuestionBankManager: React.FC = () => {
   const loadBanks = useCallback(async () => {
     const list = await tauriApi.listQuestionBanks();
     setBanks(list);
-    if (!activeBankId && list.length > 0) setActiveBankId(list[0].id);
-  }, [activeBankId]);
+  }, []);
 
   const runSearch = useCallback(async () => {
     const hits = await tauriApi.searchSharedQuestions({
@@ -36,6 +40,33 @@ export const QuestionBankManager: React.FC = () => {
   useEffect(() => {
     runSearch();
   }, [runSearch]);
+
+  useEffect(() => {
+    const hasCat = categoryFilter !== "all";
+    const tag = programTagFilter.trim();
+    if (!hasCat && !tag) {
+      setTaxonomyMatchedBankIds(null);
+      return;
+    }
+    let cancelled = false;
+    tauriApi
+      .searchByTaxonomy({
+        entity_type: "question_bank",
+        primary_category: hasCat ? categoryFilter : undefined,
+        program_tag: tag || undefined,
+      })
+      .then((docs) => {
+        if (!cancelled) {
+          setTaxonomyMatchedBankIds(new Set(docs.map((d) => d.payload.entity_id)));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTaxonomyMatchedBankIds(new Set());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [categoryFilter, programTagFilter]);
 
   const handleCreateBank = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,6 +109,45 @@ export const QuestionBankManager: React.FC = () => {
     URL.revokeObjectURL(url);
     setToast("Exported Moodle XML.");
   };
+
+  const handleExportQuml = async () => {
+    const activeBank = banks.find((b) => b.id === activeBankId);
+    const visible = filteredResults;
+    if (visible.length === 0) {
+      setToast("No questions in current view to export as QuML.");
+      return;
+    }
+    const quml = await tauriApi.exportQumlQuestionSet({
+      setName: activeBank?.payload.name ?? "MCraft Shared Bank",
+      questionIds: visible.map((q) => q.id),
+      gradeLevel: activeBank?.payload.grade_level ?? null,
+      subjectCode: activeBank?.payload.subject_code ?? null,
+    });
+    const blob = new Blob([JSON.stringify(quml, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "mcraft-question-bank.quml.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    setToast(`Exported ${visible.length} question(s) as QuML v1.1 JSON.`);
+  };
+
+  const filteredResults = results.filter((q) => {
+    if (typeFilter !== "all" && q.payload.question_type !== typeFilter) return false;
+    if (taxonomyMatchedBankIds && q.payload.bank_id && !taxonomyMatchedBankIds.has(q.payload.bank_id)) {
+      return false;
+    }
+    const tag = programTagFilter.trim().toLowerCase();
+    if (tag) {
+      const hasTag = (q.payload.tags ?? []).some((t) => t.toLowerCase().includes(tag));
+      const inMatchedBank = Boolean(
+        taxonomyMatchedBankIds && q.payload.bank_id && taxonomyMatchedBankIds.has(q.payload.bank_id)
+      );
+      if (!hasTag && !inMatchedBank) return false;
+    }
+    return true;
+  });
 
   return (
     <div className="space-y-4">
@@ -160,15 +230,26 @@ export const QuestionBankManager: React.FC = () => {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportXml}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Export Moodle XML</span>
-            <span className="sm:hidden">Export XML</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportQuml}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/40 bg-[var(--accent-subtle)] px-2.5 text-xs font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--text-on-accent)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Export QuML</span>
+              <span className="sm:hidden">QuML</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportXml}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Export Moodle XML</span>
+              <span className="sm:hidden">XML</span>
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleCreateBank} className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2 text-xs">
@@ -239,24 +320,96 @@ export const QuestionBankManager: React.FC = () => {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search stems, bilingual text, or options…"
+              placeholder="Search stems, bilingual text, LO codes, or options…"
               className="w-full bg-transparent text-xs focus:outline-none"
             />
           </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+            {[
+              ["all", "All"],
+              ["mcq_single", "MCQ"],
+              ["mcq_multi", "Multi-MCQ"],
+              ["numerical", "Numerical"],
+              ["case_study", "Case Study"],
+              ["assertion_reason", "A-R"],
+              ["short_answer", "Short"],
+            ].map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setTypeFilter(val)}
+                className={`rounded-full border px-2 py-0.5 font-medium transition ${
+                  typeFilter === val
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
+                    : "border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <select
+              aria-label="Filter by primary category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="ms-auto h-6 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 text-[10px] text-[var(--text-secondary)]"
+            >
+              <option value="all">All Categories</option>
+              <option value="Question Set">Question Set</option>
+              <option value="Practice Worksheet">Practice Worksheet</option>
+              <option value="Learning Resource">Learning Resource</option>
+              <option value="Teacher CPD">Teacher CPD</option>
+            </select>
+            <input
+              value={programTagFilter}
+              onChange={(e) => setProgramTagFilter(e.target.value)}
+              placeholder="#program tag…"
+              className="h-6 w-28 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 text-[10px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
           <div className="max-h-72 divide-y divide-[var(--border-subtle)] overflow-y-auto">
-            {results.map((q) => (
-              <div key={q.id} className="py-2.5 text-xs">
-                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                  <span>{q.payload.question_type} • {q.payload.subject_code}</span>
+            {filteredResults.map((q) => (
+              <div key={q.id} className="space-y-1 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--text-muted)]">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-[var(--text-secondary)]">{q.payload.question_type}</span>
+                    <span>• {q.payload.subject_code}</span>
+                    <span className="capitalize">• {q.payload.blooms_level}</span>
+                    {q.payload.ncert_lo_code && (
+                      <span className="rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-primary)]">
+                        {q.payload.ncert_lo_code}
+                      </span>
+                    )}
+                  </span>
                   <span className="tabular-nums">{q.payload.marks} marks</span>
                 </div>
-                <p className="mt-0.5 font-medium">{q.payload.stem}</p>
+                <p className="mt-0.5 font-medium">
+                  <MathText text={q.payload.stem} />
+                </p>
                 {q.payload.secondary_stem && (
-                  <p className="mt-0.5 text-[var(--text-secondary)]">{q.payload.secondary_stem}</p>
+                  <p className="mt-0.5 text-[var(--text-secondary)]">
+                    <MathText text={q.payload.secondary_stem} />
+                  </p>
+                )}
+                {q.payload.question_type === "numerical" && q.payload.numerical_answer != null && (
+                  <div className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                    Answer: {q.payload.numerical_answer} (±{q.payload.numerical_tolerance ?? 0.01})
+                  </div>
+                )}
+                {q.payload.tags && q.payload.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {q.payload.tags.map((tg) => (
+                      <span
+                        key={tg}
+                        className="rounded-full border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]"
+                      >
+                        #{tg}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
             ))}
-            {results.length === 0 && (
+            {filteredResults.length === 0 && (
               <div className="py-8 text-center text-xs text-[var(--text-muted)]">
                 No matching questions found.
               </div>

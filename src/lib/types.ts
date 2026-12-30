@@ -590,6 +590,14 @@ export interface QuizRuntimeConfig {
   zero_on_wrong_multi: boolean;
   negative_mark_ratio: number;
   pass_percentage: number;
+  // QuML / Sunbird ED Question Set Player extensions
+  mode?: "practice" | "assessment" | "quiz" | "worksheet" | "survey" | "observation";
+  max_attempts?: number | null;
+  show_hints?: boolean;
+  show_solutions?: "immediate" | "after_submit" | "never";
+  show_feedback?: boolean;
+  allow_skip?: boolean;
+  navigation?: "free" | "sequential";
 }
 
 export interface BulkImportDefaults {
@@ -625,6 +633,11 @@ export interface QuizSessionQuestion {
   option_order: number[];
   correct_option_indices: number[];
   explanation?: string | null;
+  ncert_lo_code?: string | null;
+  numerical_answer?: number | null;
+  numerical_tolerance?: number | null;
+  secondary_stem?: string | null;
+  tags?: string[];
 }
 
 export interface QuizSession {
@@ -639,6 +652,7 @@ export interface QuizSession {
 export interface QuizAnswerSubmission {
   question_id: string;
   selected_indices: number[];
+  text_answer?: string | null;
 }
 
 export interface QuizQuestionGrade {
@@ -2399,4 +2413,328 @@ export interface CloudBridgeStatus {
   file_count: number;
   subfolders_ready: boolean;
   last_change_at?: string | null;
+}
+
+// ─── Sunbird ED Indian Education Standards (Schema V21, Phases 1–10) ────────
+
+export interface FrameworkRef {
+  board: string;
+  medium: string;
+  grade: string;
+  subject: string;
+}
+
+export interface TaxonomyMappingPayload {
+  entity_type: string;
+  entity_id: string;
+  primary_category: string;
+  additional_categories: string[];
+  audience_type: "student" | "teacher" | "parent" | "administrator" | string;
+  program_tags: string[];
+  learning_outcomes: string[];
+  organisational_framework: FrameworkRef;
+  target_frameworks: FrameworkRef[];
+}
+
+export interface TaxonomySearchFilter {
+  entity_type?: string | null;
+  board?: string | null;
+  medium?: string | null;
+  grade?: string | null;
+  subject?: string | null;
+  primary_category?: string | null;
+  program_tag?: string | null;
+  audience_type?: string | null;
+}
+
+export interface DialCodePayload {
+  code: string;
+  target_entity_type: string;
+  target_entity_id: string;
+  label: string;
+  board_code?: string | null;
+  grade?: string | null;
+  subject_code?: string | null;
+  status: "active" | "revoked" | string;
+  scan_count: number;
+  last_scanned_at?: string | null;
+}
+
+export interface CollectionNode {
+  id: string;
+  title: string;
+  node_kind: "unit" | "chapter" | "topic" | "asset" | string;
+  asset_type?: string | null;
+  asset_id?: string | null;
+  description?: string | null;
+  dial_code?: string | null;
+  sort_order: number;
+  children: CollectionNode[];
+}
+
+export interface ContentCollectionPayload {
+  title: string;
+  description: string;
+  collection_kind: "textbook" | "playlist" | "course" | "cpd_training" | "bridge_course" | string;
+  is_trackable: boolean;
+  review_status: string;
+  owner_id: string;
+  board_code?: string | null;
+  grade_level?: string | null;
+  subject_code?: string | null;
+  estimated_hours: number;
+  nodes: CollectionNode[];
+}
+
+export interface BatchRule {
+  min_progress_percent: number;
+  min_score_percent?: number | null;
+  auto_issue_credential: boolean;
+}
+
+export interface BatchLearnerProgress {
+  learner_id: string;
+  learner_type: "student" | "teacher" | string;
+  learner_name: string;
+  progress_percent: number;
+  best_score_percent?: number | null;
+  completed: boolean;
+  merit_qualified: boolean;
+  cpd_hours_logged: boolean;
+  updated_at?: string | null;
+}
+
+export interface CourseBatchPayload {
+  collection_id: string;
+  name: string;
+  enrollment_type: "open" | "invite_only" | string;
+  status: "upcoming" | "open" | "closed" | string;
+  start_date: string;
+  end_date: string;
+  mentor_ids: string[];
+  academic_year: string;
+  completion_rule: BatchRule;
+  merit_rule?: BatchRule | null;
+  learners: BatchLearnerProgress[];
+}
+
+export interface IssuedCredentialPayload {
+  cert_code: string;
+  credential_type: "completion" | "merit" | "cpd" | "participation" | string;
+  recipient_type: "student" | "teacher" | string;
+  recipient_id: string;
+  recipient_name: string;
+  issuer_name: string;
+  title: string;
+  description: string;
+  source_batch_id?: string | null;
+  source_collection_id?: string | null;
+  score_percent?: number | null;
+  cpd_hours?: number | null;
+  issued_at: string;
+  public_key_b64: string;
+  canonical_json: string;
+  signature_b64: string;
+  revoked: boolean;
+  revoked_reason?: string | null;
+  revoked_at?: string | null;
+}
+
+export interface CredentialVerificationResult {
+  valid: boolean;
+  status: "valid" | "revoked" | "invalid_signature" | "not_found" | string;
+  reason: string;
+  cert_code: string;
+  recipient_name?: string | null;
+  title?: string | null;
+  issuer_name?: string | null;
+  issued_at?: string | null;
+  credential_type?: string | null;
+}
+
+export interface IssuerKeySummary {
+  algorithm: string;
+  public_key_b64: string;
+  created_at: string;
+  fingerprint: string;
+}
+
+export interface LearnerPassbookData {
+  recipient_type: string;
+  recipient_id: string;
+  credentials: JsonDocument<IssuedCredentialPayload>[];
+  badges: Array<{ id: string; payload: Record<string, unknown> }>;
+  competencies: Array<{ id: string; payload: Record<string, unknown> }>;
+}
+
+export interface MlProgramPayload {
+  program_code: string;
+  title: string;
+  description: string;
+  category: string;
+  status: string;
+  start_date: string;
+  end_date: string;
+  coordinator_id?: string | null;
+  target_roles: string[];
+  tags: string[];
+}
+
+export interface MlProjectTask {
+  id: string;
+  title: string;
+  status: "todo" | "in_progress" | "done" | string;
+  due_date?: string | null;
+  evidence_note?: string | null;
+  evidence_ref?: string | null;
+}
+
+export interface MlProjectPayload {
+  program_id?: string | null;
+  linked_observation_id?: string | null;
+  linked_capa_id?: string | null;
+  title: string;
+  objective: string;
+  owner_id: string;
+  owner_name?: string | null;
+  status: string;
+  due_date?: string | null;
+  tasks: MlProjectTask[];
+}
+
+export interface MlObservationSurveyPayload {
+  entry_kind: "observation" | "survey" | string;
+  program_id?: string | null;
+  title: string;
+  form_key?: string | null;
+  observer_id?: string | null;
+  subject_teacher_id?: string | null;
+  subject_teacher_name?: string | null;
+  class_id?: string | null;
+  has_rubric: boolean;
+  rubric_id?: string | null;
+  rubric_score_pct?: number | null;
+  rubric_band?: string | null;
+  responses: Record<string, unknown>;
+  flagged_items: string[];
+  escalated_capa_id?: string | null;
+  linked_project_id?: string | null;
+  status: string;
+}
+
+export interface SourcingReviewNote {
+  actor_id: string;
+  actor_name: string;
+  actor_role: string;
+  from_stage: string;
+  to_stage: string;
+  comment: string;
+  at: string;
+}
+
+export interface SourcingReviewPayload {
+  entity_type: string;
+  entity_id: string;
+  title: string;
+  stage: string;
+  contributor_id: string;
+  contributor_name: string;
+  reviewer_id?: string | null;
+  department?: string | null;
+  history: SourcingReviewNote[];
+}
+
+export interface FormFieldOption {
+  value: string;
+  label: string;
+}
+
+export interface FormFieldConfig {
+  key: string;
+  label: string;
+  field_type:
+    | "text"
+    | "textarea"
+    | "number"
+    | "select"
+    | "multiselect"
+    | "radio"
+    | "checkbox"
+    | "date"
+    | "rating"
+    | "rubric_scale";
+  required: boolean;
+  placeholder?: string | null;
+  help_text?: string | null;
+  options: FormFieldOption[];
+  min?: number | null;
+  max?: number | null;
+  pattern?: string | null;
+  visible_when?: { field: string; equals: unknown } | null;
+}
+
+export interface FormConfigPayload {
+  form_key: string;
+  title: string;
+  description: string;
+  module_scope: string;
+  is_active: boolean;
+  fields: FormFieldConfig[];
+}
+
+export interface TelemetrySettings {
+  enabled: boolean;
+  retention_days: number;
+}
+
+export interface TelemetryEventInput {
+  eid: "START" | "INTERACT" | "IMPRESSION" | "ASSESS" | "END" | "SHARE" | "ERROR";
+  module_id: string;
+  object_type?: string | null;
+  object_id?: string | null;
+  duration_ms?: number;
+  edata?: Record<string, unknown>;
+}
+
+export interface TelemetrySummary {
+  days: number;
+  total_events: number;
+  assess_count: number;
+  dial_scans: number;
+  cpd_hours_total: number;
+  by_module: Array<{ module_id: string; event_count: number; duration_ms: number }>;
+  by_event: Array<{ eid: string; count: number }>;
+}
+
+export interface ChatbotChoice {
+  label: string;
+  next_node_id: string;
+  value?: string | null;
+}
+
+export interface ChatbotStepResult {
+  flow_key: string;
+  node_id: string;
+  kind: string;
+  text: string;
+  choices: ChatbotChoice[];
+  feedback?: string | null;
+  dial_code_lookup?: string | null;
+  done: boolean;
+  needs_ai_fallback: boolean;
+}
+
+export interface ChatbotFlowPayload {
+  flow_key: string;
+  title: string;
+  description: string;
+  audience_type: string;
+  is_active: boolean;
+  start_node_id: string;
+  nodes: unknown[];
+}
+
+export interface QumlImportResult {
+  valid_questions: QuestionPayload[];
+  errors: Array<{ row_index: number; identifier: string; message: string }>;
 }

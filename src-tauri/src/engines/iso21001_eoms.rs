@@ -625,7 +625,7 @@ pub fn compute_educator_cpd_summary(
         let total_cpd_hours: f64 = conn
             .query_row(
                 "SELECT COALESCE(SUM(cpd_hours), 0.0) FROM educator_competencies
-                 WHERE teacher_id = ?1 AND academic_year = ?2 AND record_type = 'cpd_training'",
+                 WHERE teacher_id = ?1 AND academic_year = ?2 AND record_type IN ('cpd_training', 'cpd_workshop')",
                 params![tid, academic_year],
                 |r| r.get(0),
             )
@@ -666,6 +666,38 @@ pub fn compute_educator_cpd_summary(
         });
     }
     Ok(out)
+}
+
+/// Helper linking flagged Manage Learn classroom observation items directly into
+/// an ISO 21001 EOMS Nonconformity & CAPA record payload (Clause 10).
+pub fn build_observation_capa_payload(
+    observation_id: &str,
+    observation_title: &str,
+    flagged_items: &[String],
+    severity: Option<&str>,
+    owner_id: &str,
+    due_date: &str,
+    created_by: &str,
+) -> Value {
+    let findings = if flagged_items.is_empty() {
+        "Flagged during classroom observation".to_string()
+    } else {
+        flagged_items.join("; ")
+    };
+    json!({
+        "source_kind": "manage_learn_observation",
+        "source_observation_id": observation_id,
+        "clause_ref": "Clause 10",
+        "title": format!("Observation CAPA: {observation_title}"),
+        "description": findings,
+        "severity": severity.unwrap_or("minor"),
+        "status": "open",
+        "owner_id": owner_id,
+        "due_date": due_date,
+        "root_cause": "",
+        "corrective_action": "",
+        "created_by": created_by,
+    })
 }
 
 /// Clause 9.1.2: aggregates satisfaction across Learners, Beneficiaries, and Staff,

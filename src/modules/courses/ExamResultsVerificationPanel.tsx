@@ -56,6 +56,8 @@ export const ExamResultsVerificationPanel: React.FC<ExamResultsVerificationPanel
   const [cfgClientId, setCfgClientId] = useState("");
   const [cfgApiKey, setCfgApiKey] = useState("");
   const [cfgSavedMsg, setCfgSavedMsg] = useState<string | null>(null);
+  const [certMsg, setCertMsg] = useState<string | null>(null);
+  const [verifyCodeInput, setVerifyCodeInput] = useState("");
 
   useEffect(() => {
     Promise.all([
@@ -393,10 +395,76 @@ export const ExamResultsVerificationPanel: React.FC<ExamResultsVerificationPanel
 
           {/* Enrolled School Exam Results */}
           <SurfaceCard className="p-5 space-y-3 lg:col-span-7">
-            <h3 className="text-sm font-semibold flex items-center gap-1.5">
-              <Award className="h-4 w-4 text-[var(--accent-primary)]" />
-              Enrolled MCraft Exam Results ({bundle.internal_results.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                <Award className="h-4 w-4 text-[var(--accent-primary)]" />
+                Enrolled MCraft Exam Results ({bundle.internal_results.length})
+              </h3>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const cred = await tauriApi.issueCredential({
+                      credential_type: "completion",
+                      recipient_type: "student",
+                      recipient_id: bundle.student_id,
+                      recipient_name: bundle.student_name,
+                      title: "Academic Term Completion Certificate",
+                      description: "Verified offline completion credential",
+                    });
+                    setCertMsg(`Issued Completion Certificate: ${cred.payload.cert_code}`);
+                  }}
+                  className="rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  Issue Completion Cert
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const best = bundle.internal_results.reduce(
+                      (m, r) => (r.percentage > m ? r.percentage : m),
+                      0
+                    );
+                    const cred = await tauriApi.issueCredential({
+                      credential_type: "merit",
+                      recipient_type: "student",
+                      recipient_id: bundle.student_id,
+                      recipient_name: bundle.student_name,
+                      title: "Certificate of Merit",
+                      score_percent: best || null,
+                    });
+                    setCertMsg(`Issued Merit Certificate: ${cred.payload.cert_code}`);
+                  }}
+                  className="rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-2.5 py-1 font-semibold text-[var(--text-on-accent)] hover:bg-[var(--accent-primary-hover)]"
+                >
+                  Issue Merit Cert (Ed25519)
+                </button>
+              </div>
+            </div>
+            {certMsg && (
+              <div className="rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/30 bg-[var(--accent-subtle)] px-3 py-1.5 font-mono text-[11px] text-[var(--accent-primary)]">
+                {certMsg}
+              </div>
+            )}
+            <div className="flex items-center gap-2 text-[11px]">
+              <input
+                value={verifyCodeInput}
+                onChange={(e) => setVerifyCodeInput(e.target.value)}
+                placeholder="Verify offline cert code (e.g. MC-MRT-…)"
+                className="flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono"
+              />
+              <button
+                type="button"
+                disabled={!verifyCodeInput.trim()}
+                onClick={async () => {
+                  const res = await tauriApi.verifyCredential(verifyCodeInput.trim());
+                  setCertMsg(`${res.status.toUpperCase()}: ${res.reason}`);
+                }}
+                className="rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                Verify Code
+              </button>
+            </div>
             {bundle.internal_results.length === 0 ? (
               <p className="text-xs text-[var(--text-muted)] py-6 text-center">
                 No graded MCraft test submissions recorded for {bundle.student_name} yet.

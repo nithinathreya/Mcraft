@@ -75,6 +75,22 @@ pub fn evaluate_module_access(
     }
 }
 
+/// Evaluates whether a learner in a Trackable Course Batch meets completion and merit rules.
+pub fn evaluate_batch_learner_rule(
+    progress_percent: f64,
+    best_score_percent: Option<f64>,
+    min_progress_percent: f64,
+    min_score_percent: Option<f64>,
+) -> bool {
+    if progress_percent + 1e-6 < min_progress_percent {
+        return false;
+    }
+    if let Some(min_score) = min_score_percent {
+        return best_score_percent.unwrap_or(0.0) + 1e-6 >= min_score;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

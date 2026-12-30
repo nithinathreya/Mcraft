@@ -21,6 +21,13 @@ export const DEFAULT_QUIZ_CONFIG: QuizRuntimeConfig = {
   zero_on_wrong_multi: true,
   negative_mark_ratio: 0.0,
   pass_percentage: 33.0,
+  mode: "practice",
+  max_attempts: null,
+  show_hints: true,
+  show_solutions: "after_submit",
+  show_feedback: true,
+  allow_skip: true,
+  navigation: "free",
 };
 
 export const QuizSettingsDrawer: React.FC<QuizSettingsDrawerProps> = ({
@@ -158,6 +165,144 @@ export const QuizSettingsDrawer: React.FC<QuizSettingsDrawerProps> = ({
                 onChange={(e) => update({ pass_percentage: Math.min(100, Math.max(0, Number(e.target.value))) })}
                 className="w-full rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5"
               />
+            </div>
+          </div>
+
+          <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+            <div className="flex items-center justify-between">
+              <div className="font-semibold text-[var(--text-primary)]">QuML Player Mode</div>
+              <span className="rounded-full bg-[var(--accent-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]">
+                Synced with Wi-Fi
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  update({
+                    mode: "practice",
+                    instant_feedback: true,
+                    show_feedback: true,
+                    show_hints: true,
+                    show_solutions: "immediate",
+                    allow_skip: true,
+                    navigation: "free",
+                  })
+                }
+                className="rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[11px] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              >
+                Practice Preset
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  update({
+                    mode: "assessment",
+                    instant_feedback: false,
+                    show_feedback: false,
+                    show_hints: false,
+                    show_solutions: "after_submit",
+                    allow_skip: true,
+                    navigation: "free",
+                  })
+                }
+                className="rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[11px] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              >
+                Exam Preset
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  update({
+                    mode: "assessment",
+                    instant_feedback: false,
+                    show_feedback: false,
+                    show_hints: false,
+                    show_solutions: "never",
+                    allow_skip: false,
+                    navigation: "sequential",
+                    max_attempts: 1,
+                  })
+                }
+                className="rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[11px] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              >
+                Strict CBT
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={config.mode ?? "practice"}
+                onChange={(e) => update({ mode: e.target.value as QuizRuntimeConfig["mode"] })}
+                className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1.5"
+              >
+                <option value="practice">Practice</option>
+                <option value="assessment">Assessment</option>
+                <option value="quiz">Quiz</option>
+                <option value="worksheet">Worksheet</option>
+                <option value="survey">Survey</option>
+                <option value="observation">Observation</option>
+              </select>
+              <select
+                value={config.navigation ?? "free"}
+                onChange={(e) => update({ navigation: e.target.value as QuizRuntimeConfig["navigation"] })}
+                className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1.5"
+              >
+                <option value="free">Free navigation</option>
+                <option value="sequential">Sequential only</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={config.show_solutions ?? "after_submit"}
+                onChange={(e) => update({ show_solutions: e.target.value as QuizRuntimeConfig["show_solutions"] })}
+                className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1.5"
+              >
+                <option value="immediate">Solutions: immediate</option>
+                <option value="after_submit">Solutions: after submit</option>
+                <option value="never">Solutions: hidden</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                max={99}
+                value={config.max_attempts ?? ""}
+                placeholder="Max attempts (∞)"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  update({ max_attempts: v === "" || Number(v) <= 0 ? null : Math.floor(Number(v)) });
+                }}
+                className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1.5"
+                title="Maximum attempts allowed (blank = unlimited)"
+              />
+            </div>
+            <div className="flex flex-wrap gap-3 pt-0.5">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={config.show_hints ?? true}
+                  onChange={(e) => update({ show_hints: e.target.checked })}
+                  className="accent-[var(--accent-primary)]"
+                />
+                Show hints
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={config.show_feedback ?? true}
+                  onChange={(e) => update({ show_feedback: e.target.checked })}
+                  className="accent-[var(--accent-primary)]"
+                />
+                Show feedback
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={config.allow_skip ?? true}
+                  onChange={(e) => update({ allow_skip: e.target.checked })}
+                  className="accent-[var(--accent-primary)]"
+                />
+                Allow skip
+              </label>
             </div>
           </div>
         </div>

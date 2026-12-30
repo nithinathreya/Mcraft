@@ -123,16 +123,38 @@ export const CommandPalette: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const dialMatch = query.trim().toUpperCase().match(/^MC-[A-Z0-9]{4}-[A-Z]{3}-[2-9A-HJ-NP-Z]{4,8}$/);
+    const dialItem: PaletteItem[] = dialMatch
+      ? [
+          {
+            id: `dial-${dialMatch[0]}`,
+            group: "Quick Actions",
+            label: `Open DIAL Code ${dialMatch[0]}`,
+            hint: "Phygital QR Lookup",
+            onSelect: async () => {
+              const res = await tauriApi.resolveDialCode(dialMatch[0]).catch(() => null);
+              const t = res?.payload.target_entity_type ?? "";
+              if (t.includes("ncert")) setActiveModule("ncert-hub");
+              else if (t === "test_exam") setActiveModule("tests");
+              else if (t === "exam_paper") setActiveModule("exam-prep");
+              else if (t === "note") setActiveModule("prepare-notes");
+              else if (t === "slide_deck") setActiveModule("slideshow");
+              else if (t === "collection") setActiveModule("courses");
+            },
+          },
+        ]
+      : [];
     if (!q) return items.slice(0, 12);
-    return items
-      .filter(
+    return [
+      ...dialItem,
+      ...items.filter(
         (i) =>
           i.label.toLowerCase().includes(q) ||
           i.group.toLowerCase().includes(q) ||
           (i.hint ?? "").toLowerCase().includes(q)
-      )
-      .slice(0, 16);
-  }, [items, query]);
+      ),
+    ].slice(0, 16);
+  }, [items, query, setActiveModule]);
 
   useEffect(() => {
     setActiveIdx(0);

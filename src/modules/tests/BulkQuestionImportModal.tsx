@@ -1,5 +1,6 @@
-import React, { useState } from "react";
-import { X, Upload, AlertTriangle, CheckCircle2, FileCode2, FileText } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { X, Upload, AlertTriangle, CheckCircle2, FileCode2, FileText, FolderOpen } from "lucide-react";
+import { MathText } from "@/components/pdf/MathText";
 import { tauriApi } from "@/lib/tauriApi";
 import type { BulkImportDefaults, BulkParseResult, JsonDocument, QuestionPayload } from "@/lib/types";
 
@@ -36,7 +37,7 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
   onClose,
   onImported,
 }) => {
-  const [mode, setMode] = useState<"text" | "json">("text");
+  const [mode, setMode] = useState<"text" | "json" | "quml">("text");
   const [rawInput, setRawInput] = useState("");
   const [defaults, setDefaults] = useState<BulkImportDefaults>({
     grade_level: 10,
@@ -50,8 +51,34 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
+
+  const handleLoadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === "string" ? reader.result : "";
+      setRawInput(content);
+      setPreview(null);
+      if (file.name.toLowerCase().includes(".quml")) {
+        setMode("quml");
+      } else if (file.name.toLowerCase().endsWith(".json")) {
+        try {
+          const parsed = JSON.parse(content);
+          setMode(parsed && parsed.quml_version ? "quml" : "json");
+        } catch {
+          setMode("json");
+        }
+      } else {
+        setMode("text");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
 
   const insertSnippet = (snippet: string) => {
     setRawInput((prev) => (prev ? `${prev}\n${snippet}` : snippet));
@@ -65,6 +92,16 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
       const res =
         mode === "text"
           ? await tauriApi.parseBulkQuestionsText(rawInput, defaults)
+          : mode === "quml"
+          ? await tauriApi
+              .importQumlQuestionSet(rawInput, false)
+              .then((q) => ({
+                parsed: q.valid_questions,
+                warnings: q.errors.map((e) => ({
+                  question_index: e.row_index,
+                  message: `${e.identifier}: ${e.message}`,
+                })),
+              }))
           : await tauriApi.importRefloowJsonQuestions(rawInput, defaults);
       setPreview(res);
     } catch (err) {
@@ -99,7 +136,7 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
           <div>
             <h2 className="text-base font-semibold">Bulk Question Converter</h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Paste Refloow-syntax text, NCERT PDF bullets, or Refloow JSON — preview &amp; import in 1 click
+              Paste Refloow text, Refloow JSON, or Sunbird QuML v1.1 JSON (preserves KaTeX, Indic Unicode, LO codes &amp; numerical items)
             </p>
           </div>
           <button
@@ -139,16 +176,44 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
                 >
                   <FileCode2 className="h-3.5 w-3.5" /> Refloow JSON
                 </button>
-              </div>
-              {mode === "text" && (
                 <button
                   type="button"
-                  onClick={() => setRawInput(SAMPLE_TEXT)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] hover:underline"
+                  onClick={() => {
+                    setMode("quml");
+                    setPreview(null);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium ${
+                    mode === "quml" ? "bg-[var(--bg-surface)] shadow-xs" : "text-[var(--text-muted)]"
+                  }`}
                 >
-                  <FileText className="h-3 w-3" /> Load Sample
+                  <Upload className="h-3.5 w-3.5" /> QuML JSON
                 </button>
-              )}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".txt,.json,.quml.json"
+                  onChange={handleLoadFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                >
+                  <FolderOpen className="h-3 w-3" /> Load File
+                </button>
+                {mode === "text" && (
+                  <button
+                    type="button"
+                    onClick={() => setRawInput(SAMPLE_TEXT)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-primary)] hover:underline"
+                  >
+                    <FileText className="h-3 w-3" /> Load Sample
+                  </button>
+                )}
+              </div>
             </div>
 
             {mode === "text" && (
@@ -270,16 +335,31 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
                     key={idx}
                     className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[var(--text-muted)]">
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        Q{idx + 1} •{" "}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--text-muted)]">
+                      <span className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                        <span>Q{idx + 1}</span>
                         <span className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] uppercase">
                           {q.question_type}
                         </span>
+                        <span className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] capitalize text-[var(--text-secondary)]">
+                          {q.blooms_level}
+                        </span>
+                        {q.ncert_lo_code && (
+                          <span className="rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-primary)]">
+                            {q.ncert_lo_code}
+                          </span>
+                        )}
                       </span>
                       <span>{q.marks} mark(s)</span>
                     </div>
-                    <p className="whitespace-pre-wrap text-[var(--text-primary)]">{q.stem}</p>
+                    <p className="whitespace-pre-wrap text-[var(--text-primary)]">
+                      <MathText text={q.stem} />
+                    </p>
+                    {q.question_type === "numerical" && q.numerical_answer != null && (
+                      <div className="inline-flex items-center gap-1 rounded bg-[var(--status-success-bg)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--status-success)]">
+                        Answer: {q.numerical_answer} (±{q.numerical_tolerance ?? 0.01})
+                      </div>
+                    )}
                     {q.code_block && (
                       <pre className="overflow-x-auto rounded bg-slate-900 p-2 font-mono text-[11px] text-slate-100">
                         <code>{q.code_block}</code>
@@ -299,7 +379,7 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
                           >
                             {isRight && <CheckCircle2 className="h-3 w-3 shrink-0" />}
                             <span>
-                              ({String.fromCharCode(65 + oi)}) {opt}
+                              ({String.fromCharCode(65 + oi)}) <MathText text={opt} />
                             </span>
                           </div>
                         );
@@ -307,8 +387,20 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
                     </div>
                     {q.explanation && (
                       <p className="text-[11px] italic text-[var(--text-muted)]">
-                        Explanation: {q.explanation}
+                        Explanation: <MathText text={q.explanation} />
                       </p>
+                    )}
+                    {q.tags && q.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {q.tags.map((tg) => (
+                          <span
+                            key={tg}
+                            className="rounded-full border border-[var(--border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]"
+                          >
+                            #{tg}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
                 ))

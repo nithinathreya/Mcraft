@@ -689,7 +689,8 @@ pub async fn dispatch_lan_rpc_ext(
         }
         "send_exam_paper_to_test_maker" => {
             let paper_id: String = arg_typed(args, &["paperId", "paper_id"])?;
-            let res = crate::commands::exam_prep_cmd::send_exam_paper_to_test_maker_lan_core(state, paper_id)?;
+            let target_class_id: Option<String> = arg_typed_opt(args, &["targetClassId", "target_class_id"])?;
+            let res = crate::commands::exam_prep_cmd::send_exam_paper_to_test_maker_lan_core(state, paper_id, target_class_id)?;
             log_lan_audit(state, lan, "lan_send_exam_paper_to_test_maker", "send_exam_paper_to_test_maker", json!({}));
             emit_invalidate(state, lan, "tests");
             Some(serde_json::to_value(res).map_err(AppError::from))

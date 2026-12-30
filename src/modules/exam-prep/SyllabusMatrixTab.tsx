@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { BookOpen, CheckCircle2, Play } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { TaxonomyChipBar } from "@/components/common/TaxonomyChipBar";
+import { TaxonomyTagModal } from "@/components/common/TaxonomyTagModal";
 import { tauriApi } from "@/lib/tauriApi";
-import type { JsonDocument, SyllabusChapterPayload } from "@/lib/types";
+import type { JsonDocument, SyllabusChapterPayload, TaxonomyMappingPayload } from "@/lib/types";
 
 interface SyllabusMatrixTabProps {
   boardCode: string;
@@ -32,7 +34,22 @@ export const SyllabusMatrixTab: React.FC<SyllabusMatrixTabProps> = ({
   const [chapters, setChapters] = useState<JsonDocument<SyllabusChapterPayload>[]>([]);
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState<Record<string, boolean>>({});
+  const [taxonomyMap, setTaxonomyMap] = useState<Record<string, TaxonomyMappingPayload>>({});
+  const [taxTarget, setTaxTarget] = useState<{ id: string; title: string } | null>(null);
   const grade = gradeOrExam === "10" ? "10" : "12";
+
+  const loadTaxonomies = useCallback(async () => {
+    try {
+      const list = await tauriApi.searchByTaxonomy({ entity_type: "syllabus_chapter" });
+      const map: Record<string, TaxonomyMappingPayload> = {};
+      for (const doc of list) {
+        map[doc.payload.entity_id] = doc.payload;
+      }
+      setTaxonomyMap(map);
+    } catch {
+      // ignore if unavailable
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,10 +65,11 @@ export const SyllabusMatrixTab: React.FC<SyllabusMatrixTabProps> = ({
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    void loadTaxonomies();
     return () => {
       cancelled = true;
     };
-  }, [boardCode, grade, subjectCode]);
+  }, [boardCode, grade, subjectCode, loadTaxonomies]);
 
   const activeWeightage = chapters
     .filter((c) => c.payload.syllabus_status !== "rationalized_deleted")
@@ -136,6 +154,13 @@ export const SyllabusMatrixTab: React.FC<SyllabusMatrixTabProps> = ({
                       {ch.topics.join(" • ")}
                     </p>
                   )}
+                  <div className="mt-1.5">
+                    <TaxonomyChipBar
+                      mapping={taxonomyMap[doc.id]}
+                      compact
+                      onEdit={() => setTaxTarget({ id: doc.id, title: ch.title })}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -163,6 +188,22 @@ export const SyllabusMatrixTab: React.FC<SyllabusMatrixTabProps> = ({
           );
         })}
       </div>
+
+      {taxTarget && (
+        <TaxonomyTagModal
+          open={true}
+          onClose={() => setTaxTarget(null)}
+          entityType="syllabus_chapter"
+          entityId={taxTarget.id}
+          entityLabel={taxTarget.title}
+          defaultOrg={{
+            board: boardCode,
+            grade,
+            subject: subjectCode,
+          }}
+          onSaved={() => void loadTaxonomies()}
+        />
+      )}
     </div>
   );
 };
