@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { QuestionDiagramRenderer } from "@/components/common/QuestionDiagramRenderer";
 import { MathText } from "@/components/pdf/MathText";
 import { tauriApi } from "@/lib/tauriApi";
 import type {
@@ -360,6 +361,13 @@ export const InteractiveQuizRunner: React.FC<InteractiveQuizRunnerProps> = ({
                     {g.status} ({g.earned_marks}/{g.max_marks})
                   </span>
                 </div>
+                {q.diagram && (
+                  <QuestionDiagramRenderer
+                    diagram={q.solution_diagram ?? q.diagram}
+                    mode={hideSolutions ? "question" : "solution"}
+                    compact
+                  />
+                )}
                 {q.code_block && (
                   <pre className="overflow-x-auto rounded bg-slate-900 p-2 font-mono text-[11px] text-slate-100">
                     <code>{q.code_block}</code>
@@ -540,6 +548,10 @@ export const InteractiveQuizRunner: React.FC<InteractiveQuizRunnerProps> = ({
             </p>
           )}
 
+          {activeQ.diagram && (
+            <QuestionDiagramRenderer diagram={activeQ.diagram} mode="question" />
+          )}
+
           {activeQ.code_block && (
             <pre className="overflow-x-auto rounded-[var(--radius-md)] bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100">
               <code>{activeQ.code_block}</code>
@@ -650,6 +662,13 @@ export const InteractiveQuizRunner: React.FC<InteractiveQuizRunnerProps> = ({
                   : ""}
               </span>
             </div>
+          )}
+
+          {instantFb && activeQ.diagram && session.config.show_solutions === "immediate" && (
+            <QuestionDiagramRenderer
+              diagram={activeQ.solution_diagram ?? activeQ.diagram}
+              mode="solution"
+            />
           )}
 
           <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4">

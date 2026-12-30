@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Human Heart Schematic">
+  <g stroke="#1e293b" stroke-width="2" fill="none">
+    <path d="M180,186 C126,158 102,116 118,74 C132,46 164,46 180,68 C196,46 228,46 242,74 C258,116 234,158 180,186 Z" fill="#fee2e2" stroke="#991b1b" stroke-width="2.5"/>
+    <line x1="180" y1="68" x2="180" y2="182" stroke="#7f1d1d" stroke-width="3"/>
+    <line x1="115" y1="108" x2="245" y2="108" stroke="#7f1d1d" stroke-width="2"/>
+    <path d="M118,86 C128,74 148,74 176,84 L176,106 L118,106 Z" fill="#bfdbfe" stroke="#1d4ed8"/>
+    <path d="M118,110 L176,110 L176,176 C140,156 122,134 118,110 Z" fill="#93c5fd" stroke="#1d4ed8"/>
+    <path d="M242,86 C232,74 212,74 184,84 L184,106 L242,106 Z" fill="#fecaca" stroke="#b91c1c"/>
+    <path d="M242,110 L184,110 L184,176 C220,156 238,134 242,110 Z" fill="#fca5a5" stroke="#b91c1c"/>
+    <path d="M150,58 L150,24 M192,58 L192,20 C208,20 218,30 218,46" stroke="#b91c1c" stroke-width="5"/>
+  </g>
+</svg>

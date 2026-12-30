@@ -196,6 +196,8 @@ mod tests {
             numerical_answer: None,
             numerical_tolerance: None,
             matching_pairs: vec![],
+            diagram: None,
+            solution_diagram: None,
         }
     }
 

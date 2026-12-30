@@ -2075,6 +2075,67 @@ pub fn toggle_bookmark_news(
     crate::commands::mindmap_ncert_news_cmd::toggle_bookmark_news_lan_core(&state, news_id, is_bookmarked)
 }
 
+// --- NCERT Q&A Dataset Import & Question Diagram Commands ---
+
+#[tauri::command]
+pub fn import_ncert_qa_bundle(
+    state: State<'_, AppState>,
+    file_path: Option<String>,
+    raw_content: Option<String>,
+    format_hint: Option<String>,
+    dry_run: bool,
+) -> Result<crate::engines::ncert_qa_importer::NcertQaImportSummary, AppError> {
+    let raw = if let Some(text) = raw_content.filter(|s| !s.trim().is_empty()) {
+        text
+    } else if let Some(path) = file_path.filter(|s| !s.trim().is_empty()) {
+        std::fs::read_to_string(&path)
+            .map_err(|e| AppError::Validation(format!("Failed to read dataset file: {e}")))?
+    } else {
+        return Err(AppError::Validation(
+            "Provide either a dataset file path or pasted JSON/JSONL/CSV content.".into(),
+        ));
+    };
+    state.with_pool(|pool| {
+        crate::engines::ncert_qa_importer::import_ncert_qa_from_str(
+            pool,
+            &raw,
+            format_hint.as_deref(),
+            dry_run,
+        )
+    })
+}
+
+#[tauri::command]
+pub fn list_ncert_qa_coverage(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::engines::ncert_qa_importer::NcertQaCoverageRow>, AppError> {
+    state.with_pool(crate::engines::ncert_qa_importer::compute_ncert_qa_coverage)
+}
+
+#[tauri::command]
+pub fn render_question_diagram_svg(
+    diagram: crate::domain::test_exam::QuestionDiagram,
+    mode: String,
+    lang_code: Option<String>,
+) -> Result<String, AppError> {
+    Ok(crate::engines::diagram_svg::render_question_diagram_svg(
+        &diagram,
+        &mode,
+        lang_code.as_deref().unwrap_or("en"),
+    ))
+}
+
+#[tauri::command]
+pub fn sanitize_excalidraw_diagram_svgs(
+    question_svg: String,
+    solution_svg: Option<String>,
+) -> Result<crate::engines::diagram_svg::SanitizedDiagramSvgs, AppError> {
+    Ok(crate::engines::diagram_svg::sanitize_excalidraw_svgs(
+        &question_svg,
+        solution_svg.as_deref(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -521,6 +521,9 @@ export interface NcertBookPayload {
   annotations: NcertAnnotation[];
   highlights?: NcertHighlight[];
   markups?: NcertMarkup[];
+  edition?: "ncf_2023" | "legacy" | string | null;
+  replaced_titles?: string[];
+  qa_source_url?: string | null;
 }
 
 export interface BoardFeedSource {
@@ -548,6 +551,114 @@ export interface BoardNewsPayload {
   published_at: string;
   class_tags: string[];
   is_bookmarked: number;
+}
+
+export interface McraftExcalidrawCustomData {
+  mcraftRole?: "answer_only" | "callout_label" | "locked_underlay";
+  pin?: string;
+  label_i18n?: Record<string, string>;
+}
+
+export interface ExcalidrawDiagramSpec {
+  kind: "excalidraw";
+  subject: "math" | "chemistry" | "biology" | "physics";
+  diagram_version: 1;
+  alt_text: string;
+  caption?: string | null;
+  scene_elements: unknown[];
+  app_state?: {
+    viewBackgroundColor?: string;
+    gridSize?: number | null;
+  } | null;
+  files_manifest?: Record<string, string>;
+  question_svg: string;
+  solution_svg?: string | null;
+}
+
+export interface GeometryDrawingSpec {
+  kind: "geometry";
+  viewBox: [number, number, number, number];
+  alt_text: string;
+  caption?: string | null;
+  show_grid?: boolean;
+  points: Array<{
+    id: string;
+    x: number;
+    y: number;
+    label?: string | null;
+    label_offset?: [number, number];
+    show_dot?: boolean;
+  }>;
+  primitives: Array<
+    | { type: "segment"; from: string; to: string; style?: "solid" | "dashed" | "ray" | "line"; ticks?: 1 | 2 | 3; parallel_arrows?: 1 | 2; label?: string; answer_only?: boolean }
+    | { type: "polygon"; vertices: string[]; fill?: string; stroke?: string }
+    | { type: "circle"; center: string; radius: number; label?: string; style?: "solid" | "dashed" }
+    | { type: "angle_arc"; vertex: string; from: string; to: string; radius?: number; right_angle?: boolean; label?: string; answer_only?: boolean }
+    | { type: "axes"; origin: [number, number]; x_range: [number, number]; y_range: [number, number]; x_label?: string; y_label?: string }
+    | { type: "curve"; points: Array<[number, number]>; label?: string; style?: "solid" | "dashed" }
+  >;
+}
+
+export interface BiologyDiagramSpec {
+  kind: "biology";
+  template_id?: string | null;
+  base_svg?: string | null;
+  base_image_relpath?: string | null;
+  viewBox: [number, number, number, number];
+  alt_text: string;
+  caption?: string | null;
+  label_mode: "labeled" | "blank_letters" | "blank_numbers";
+  callouts: Array<{
+    pin: string;
+    anchor: [number, number];
+    label_pos: [number, number];
+    label: string;
+    label_i18n?: Record<string, string>;
+    hide_in_question?: boolean;
+  }>;
+}
+
+export interface RawSvgDiagramSpec {
+  kind: "svg";
+  svg_markup: string;
+  alt_text: string;
+  caption?: string | null;
+}
+
+export interface VaultImageDiagramSpec {
+  kind: "vault_image";
+  image_relpath: string;
+  alt_text: string;
+  caption?: string | null;
+}
+
+export type QuestionDiagram =
+  | ExcalidrawDiagramSpec
+  | GeometryDrawingSpec
+  | BiologyDiagramSpec
+  | RawSvgDiagramSpec
+  | VaultImageDiagramSpec;
+
+export interface NcertQaImportSummary {
+  format_detected: string;
+  dry_run: boolean;
+  total_seen: number;
+  imported_count: number;
+  skipped_duplicates: number;
+  diagrams_validated: number;
+  invalid_count: number;
+  warnings: string[];
+  sample_stems: string[];
+}
+
+export interface NcertQaCoverageRow {
+  grade_level: number;
+  subject_code: string;
+  question_count: number;
+  diagram_count: number;
+  math_diagrams: number;
+  chemistry_diagrams: number;
+  biology_diagrams: number;
 }
 
 export interface QuestionPayload {
@@ -578,6 +689,8 @@ export interface QuestionPayload {
   numerical_answer?: number | null;
   numerical_tolerance?: number | null;
   matching_pairs?: [string, string][];
+  diagram?: QuestionDiagram | null;
+  solution_diagram?: QuestionDiagram | null;
 }
 
 export interface QuizRuntimeConfig {
@@ -638,6 +751,8 @@ export interface QuizSessionQuestion {
   numerical_tolerance?: number | null;
   secondary_stem?: string | null;
   tags?: string[];
+  diagram?: QuestionDiagram | null;
+  solution_diagram?: QuestionDiagram | null;
 }
 
 export interface QuizSession {

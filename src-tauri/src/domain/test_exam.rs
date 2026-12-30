@@ -1,4 +1,210 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExcalidrawAppStateLite {
+    #[serde(default)]
+    pub view_background_color: Option<String>,
+    #[serde(default)]
+    pub grid_size: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExcalidrawDiagramSpec {
+    pub subject: String, // "math" | "chemistry" | "biology" | "physics"
+    #[serde(default = "default_diagram_version")]
+    pub diagram_version: u32,
+    pub alt_text: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub scene_elements: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub app_state: Option<serde_json::Value>,
+    #[serde(default)]
+    pub files_manifest: HashMap<String, String>,
+    pub question_svg: String,
+    #[serde(default)]
+    pub solution_svg: Option<String>,
+}
+
+fn default_diagram_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeometryPoint {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub label_offset: Option<[f64; 2]>,
+    #[serde(default)]
+    pub show_dot: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GeometryPrimitive {
+    Segment {
+        from: String,
+        to: String,
+        #[serde(default)]
+        style: Option<String>, // "solid" | "dashed" | "ray" | "line"
+        #[serde(default)]
+        ticks: Option<u8>,
+        #[serde(default)]
+        parallel_arrows: Option<u8>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        answer_only: Option<bool>,
+    },
+    Polygon {
+        vertices: Vec<String>,
+        #[serde(default)]
+        fill: Option<String>,
+        #[serde(default)]
+        stroke: Option<String>,
+    },
+    Circle {
+        center: String,
+        radius: f64,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        style: Option<String>,
+    },
+    AngleArc {
+        vertex: String,
+        from: String,
+        to: String,
+        #[serde(default)]
+        radius: Option<f64>,
+        #[serde(default)]
+        right_angle: Option<bool>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        answer_only: Option<bool>,
+    },
+    Axes {
+        origin: [f64; 2],
+        x_range: [f64; 2],
+        y_range: [f64; 2],
+        #[serde(default)]
+        x_label: Option<String>,
+        #[serde(default)]
+        y_label: Option<String>,
+    },
+    Curve {
+        points: Vec<[f64; 2]>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        style: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeometryDrawingSpec {
+    #[serde(rename = "viewBox")]
+    pub view_box: [f64; 4],
+    pub alt_text: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub show_grid: Option<bool>,
+    #[serde(default)]
+    pub points: Vec<GeometryPoint>,
+    #[serde(default)]
+    pub primitives: Vec<GeometryPrimitive>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BiologyCallout {
+    pub pin: String,
+    pub anchor: [f64; 2],
+    pub label_pos: [f64; 2],
+    pub label: String,
+    #[serde(default)]
+    pub label_i18n: HashMap<String, String>,
+    #[serde(default)]
+    pub hide_in_question: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BiologyDiagramSpec {
+    #[serde(default)]
+    pub template_id: Option<String>,
+    #[serde(default)]
+    pub base_svg: Option<String>,
+    #[serde(default)]
+    pub base_image_relpath: Option<String>,
+    #[serde(rename = "viewBox")]
+    pub view_box: [f64; 4],
+    pub alt_text: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default = "default_label_mode")]
+    pub label_mode: String, // "labeled" | "blank_letters" | "blank_numbers"
+    #[serde(default)]
+    pub callouts: Vec<BiologyCallout>,
+}
+
+fn default_label_mode() -> String {
+    "blank_letters".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawSvgDiagramSpec {
+    pub svg_markup: String,
+    pub alt_text: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultImageDiagramSpec {
+    pub image_relpath: String,
+    pub alt_text: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QuestionDiagram {
+    Excalidraw(ExcalidrawDiagramSpec),
+    Geometry(GeometryDrawingSpec),
+    Biology(BiologyDiagramSpec),
+    Svg(RawSvgDiagramSpec),
+    VaultImage(VaultImageDiagramSpec),
+}
+
+impl QuestionDiagram {
+    pub fn alt_text(&self) -> &str {
+        match self {
+            QuestionDiagram::Excalidraw(d) => &d.alt_text,
+            QuestionDiagram::Geometry(d) => &d.alt_text,
+            QuestionDiagram::Biology(d) => &d.alt_text,
+            QuestionDiagram::Svg(d) => &d.alt_text,
+            QuestionDiagram::VaultImage(d) => &d.alt_text,
+        }
+    }
+
+    pub fn subject_hint(&self) -> &str {
+        match self {
+            QuestionDiagram::Excalidraw(d) => d.subject.as_str(),
+            QuestionDiagram::Geometry(_) => "math",
+            QuestionDiagram::Biology(_) => "biology",
+            QuestionDiagram::Svg(_) => "general",
+            QuestionDiagram::VaultImage(_) => "general",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuestionPayload {
@@ -54,6 +260,11 @@ pub struct QuestionPayload {
     pub numerical_tolerance: Option<f64>,
     #[serde(default)]
     pub matching_pairs: Vec<(String, String)>,
+    // Excalidraw-first STEM Diagram support (backward-compatible)
+    #[serde(default)]
+    pub diagram: Option<QuestionDiagram>,
+    #[serde(default)]
+    pub solution_diagram: Option<QuestionDiagram>,
 }
 
 impl QuestionPayload {

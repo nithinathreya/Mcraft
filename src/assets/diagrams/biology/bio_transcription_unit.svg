@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="DNA Transcription Unit">
+  <g stroke="#1e293b" stroke-width="2" fill="none">
+    <line x1="48" y1="88" x2="312" y2="88" stroke="#0369a1" stroke-width="4"/>
+    <line x1="48" y1="128" x2="312" y2="128" stroke="#b91c1c" stroke-width="4"/>
+    <rect x="74" y="76" width="56" height="64" rx="6" fill="#fef3c7" fill-opacity="0.7" stroke="#d97706"/>
+    <rect x="130" y="76" width="108" height="64" rx="6" fill="#dcfce7" fill-opacity="0.7" stroke="#15803d"/>
+    <rect x="238" y="76" width="52" height="64" rx="6" fill="#fee2e2" fill-opacity="0.7" stroke="#dc2626"/>
+  </g>
+</svg>

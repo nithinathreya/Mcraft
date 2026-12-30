@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Flower Longitudinal Section">
+  <g stroke="#1e293b" stroke-width="2" fill="none">
+    <path d="M180,196 L180,152" stroke="#15803d" stroke-width="5"/>
+    <path d="M180,162 C146,166 124,152 116,136 C138,140 160,144 180,152 Z" fill="#86efac" stroke="#15803d"/>
+    <path d="M180,162 C214,166 236,152 244,136 C222,140 200,144 180,152 Z" fill="#86efac" stroke="#15803d"/>
+    <path d="M164,148 C118,128 96,80 120,42 C142,56 156,96 168,136 Z" fill="#fbcfe8" stroke="#be185d"/>
+    <path d="M196,148 C242,128 264,80 240,42 C218,56 204,96 192,136 Z" fill="#fbcfe8" stroke="#be185d"/>
+    <ellipse cx="180" cy="134" rx="22" ry="20" fill="#fef08a" stroke="#ca8a04"/>
+    <ellipse cx="180" cy="136" rx="10" ry="12" fill="#fde047" stroke="#a16207"/>
+    <path d="M174,115 L174,64 C168,58 172,48 180,48 C188,48 192,58 186,64 L186,115" fill="#fef9c3" stroke="#ca8a04"/>
+    <line x1="160" y1="126" x2="146" y2="74" stroke="#92400e" stroke-width="2"/>
+    <ellipse cx="144" cy="70" rx="8" ry="5" fill="#f59e0b" stroke="#92400e"/>
+    <line x1="200" y1="126" x2="214" y2="74" stroke="#92400e" stroke-width="2"/>
+    <ellipse cx="216" cy="70" rx="8" ry="5" fill="#f59e0b" stroke="#92400e"/>
+  </g>
+</svg>

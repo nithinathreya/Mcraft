@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Reflex Arc Schematic">
+  <g stroke="#1e293b" stroke-width="2" fill="none">
+    <rect x="64" y="88" width="52" height="44" rx="8" fill="#fef3c7" stroke="#b45309"/>
+    <ellipse cx="184" cy="110" rx="44" ry="62" fill="#e2e8f0" stroke="#475569"/>
+    <path d="M162,74 L184,102 L206,74 M162,146 L184,118 L206,146" stroke="#64748b" stroke-width="6"/>
+    <rect x="256" y="88" width="54" height="44" rx="8" fill="#fee2e2" stroke="#b91c1c"/>
+    <path d="M116,98 L164,86" stroke="#0284c7" stroke-width="3"/>
+    <path d="M166,134 L256,118" stroke="#15803d" stroke-width="3"/>
+  </g>
+</svg>

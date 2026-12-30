@@ -83,20 +83,37 @@ interface NcertBookCardProps {
 }
 
 const NcertBookCard: React.FC<NcertBookCardProps> = React.memo(({ book, taxonomy, dial, lanBaseUrl, onOpen, onTag, onDialQr, onRemoveDial }) => {
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
   const hlCount = book.payload.highlights?.length ?? 0;
   const mkCount = book.payload.markups?.length ?? 0;
   const noteCount = book.payload.annotations.length;
+  const isNcf = book.payload.edition === "ncf_2023";
+  const replaced = book.payload.replaced_titles ?? [];
   return (
     <div style={{ contentVisibility: "auto", containIntrinsicSize: "0 156px" }}>
       <SurfaceCard interactive className="flex h-full flex-col justify-between p-4">
         <div>
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
             <span className="rounded bg-[var(--bg-active)] px-2 py-0.5 font-semibold text-[var(--accent-primary)]">
               Class {book.payload.grade_level} • {book.payload.subject_category}
             </span>
-            <span className="uppercase text-[var(--text-muted)]">
-              {book.payload.language_code}
-            </span>
+            <div className="flex items-center gap-1">
+              {isNcf ? (
+                <span
+                  title={replaced.length ? `Replaced: ${replaced.join(", ")}` : "NCF 2026-27 edition"}
+                  className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300"
+                >
+                  NCF 2026–27
+                </span>
+              ) : book.payload.edition === "legacy" ? (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                  Legacy
+                </span>
+              ) : null}
+              <span className="uppercase text-[var(--text-muted)]">
+                {book.payload.language_code}
+              </span>
+            </div>
           </div>
           <h2 className="mt-2.5 text-base font-semibold">{book.payload.book_title}</h2>
           <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
@@ -148,6 +165,14 @@ const NcertBookCard: React.FC<NcertBookCardProps> = React.memo(({ book, taxonomy
               title="Generate offline DIAL QR code"
             >
               <QrCode className="h-2.5 w-2.5" /> DIAL
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveModule("tests")}
+              className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-primary)] hover:border-[var(--accent-primary)]"
+              title="Practice chapter Q&A bank in Test Maker & QuML Player"
+            >
+              Chapter Q&amp;A
             </button>
           </div>
           <button

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Mitochondrion Longitudinal Section">
+  <g stroke="#991b1b" stroke-width="2" fill="none">
+    <rect x="64" y="54" width="232" height="112" rx="56" fill="#fee2e2" stroke="#991b1b" stroke-width="3"/>
+    <path d="M96,110 C96,76 122,74 128,104 C132,126 144,126 148,100 C152,72 174,72 178,104 C182,128 194,128 198,100 C202,72 224,72 228,104 C232,130 262,132 262,110 C262,144 234,148 220,132 C210,120 202,146 184,144 C166,142 164,120 154,132 C142,146 122,148 112,130 C102,116 96,134 96,110 Z" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+    <circle cx="144" cy="96" r="3" fill="#7f1d1d"/>
+    <circle cx="206" cy="116" r="3" fill="#7f1d1d"/>
+  </g>
+</svg>

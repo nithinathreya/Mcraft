@@ -142,6 +142,8 @@ fn mk_q(
         numerical_answer: None,
         numerical_tolerance: None,
         matching_pairs: Vec::new(),
+        diagram: None,
+        solution_diagram: None,
     }
 }
 
@@ -492,6 +494,259 @@ pub fn seed_full_demo_dataset(pool: &DbPool, vault_root: &Path) -> Result<DemoSe
     ];
     for (id, q) in &qs {
         upsert_json(pool, Table::Questions, id, 1, q)?;
+    }
+
+    // 7.5. Class 1-12 NCF 2026-27 Textbook Catalog Highlights + Diagram-Rich STEM Q&A Bank
+    {
+        use crate::domain::ncert::{NcertBookPayload, NcertChapter};
+        use crate::domain::test_exam::{
+            BiologyCallout, BiologyDiagramSpec, ExcalidrawDiagramSpec, GeometryDrawingSpec,
+            GeometryPoint, GeometryPrimitive, QuestionDiagram,
+        };
+        use std::collections::HashMap;
+
+        let ncf_books: Vec<(&str, i32, &str, &str, &str, Vec<&str>)> = vec![
+            ("demo_ncert_1_eng", 1, "English", "Mridang (Class 1)", "https://ncert.nic.in/textbook.php", vec!["Marigold 1", "Raindrops 1"]),
+            ("demo_ncert_1_mat", 1, "Mathematics", "Joyful Mathematics (Class 1)", "https://ncert.nic.in/textbook.php", vec!["Math-Magic 1"]),
+            ("demo_ncert_2_hin", 2, "Hindi", "Sarangi (सारंगी 2)", "https://ncert.nic.in/textbook.php", vec!["Rimjhim 2"]),
+            ("demo_ncert_3_evs", 3, "EVS", "Our Wondrous World (Class 3)", "https://ncert.nic.in/textbook.php", vec!["Looking Around 3"]),
+            ("demo_ncert_4_mat", 4, "Mathematics", "Maths Mela (Class 4)", "https://ncert.nic.in/textbook.php", vec!["Math-Magic 4"]),
+            ("demo_ncert_5_eng", 5, "English", "Santoor (Class 5)", "https://ncert.nic.in/textbook.php", vec!["Marigold 5"]),
+            ("demo_ncert_6_mat", 6, "Mathematics", "Ganita Prakash (Class 6)", "https://ncert.nic.in/textbook.php", vec!["Mathematics 6"]),
+            ("demo_ncert_6_sci", 6, "Science", "Curiosity (Class 6)", "https://ncert.nic.in/textbook.php", vec!["Science 6"]),
+            ("demo_ncert_6_sst", 6, "Social Science", "Exploring Society: India and Beyond (Class 6)", "https://ncert.nic.in/textbook.php", vec!["Our Pasts I", "The Earth Our Habitat"]),
+            ("demo_ncert_7_mat", 7, "Mathematics", "Ganita Prakash (Class 7, Parts 1 & 2)", "https://ncert.nic.in/textbook.php", vec!["Mathematics 7"]),
+            ("demo_ncert_8_mat", 8, "Mathematics", "Ganita Prakash (Class 8, Parts 1 & 2)", "https://ncert.nic.in/textbook.php", vec!["Mathematics 8"]),
+            ("demo_ncert_9_sci", 9, "Science", "Science (Class 9) + Exemplar", "https://ncert.nic.in/textbook.php", vec![]),
+            ("demo_ncert_10_sci", 10, "Science", "Science (Class 10) + Exemplar", "https://ncert.nic.in/textbook.php", vec![]),
+            ("demo_ncert_11_bio", 11, "Biology", "Biology (Class 11) + Exemplar", "https://ncert.nic.in/textbook.php", vec![]),
+            ("demo_ncert_12_che", 12, "Chemistry", "Chemistry Part 1 & Part 2 (Class 12)", "https://ncert.nic.in/textbook.php", vec![]),
+        ];
+        for (bid, grade, subj, title, url, replaced) in &ncf_books {
+            upsert_json(pool, Table::NcertBooks, bid, 1, &NcertBookPayload {
+                grade_level: *grade,
+                subject_category: (*subj).into(),
+                language_code: "en".into(),
+                book_title: (*title).into(),
+                ncert_portal_url: (*url).into(),
+                local_pdf_relpath: None,
+                chapters: vec![NcertChapter {
+                    chapter_id: format!("{bid}_ch01"),
+                    number: 1,
+                    title: "Chapter 1".into(),
+                }],
+                annotations: vec![],
+                highlights: vec![],
+                markups: vec![],
+                edition: Some("ncf_2023".into()),
+                replaced_titles: replaced.iter().map(|s| (*s).into()).collect(),
+                qa_source_url: Some("https://huggingface.co/datasets/KadamParth/Ncert_dataset".into()),
+            })?;
+        }
+        track("ncert_books", ncf_books.len());
+
+        // Diagram-rich STEM Q&A seed bank (Classes 4, 6, 7, 8, 9, 10, 11, 12)
+        let mut stomata_i18n = HashMap::new();
+        stomata_i18n.insert("hi".into(), "द्वार कोशिका".into());
+        stomata_i18n.insert("kn".into(), "ರಕ್ಷಕ ಕೋಶ".into());
+
+        let electro_q_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 240"><rect width="340" height="240" fill="#ffffff"/><rect x="65" y="96" width="210" height="106" rx="10" fill="#e0f2fe" stroke="#1e293b" stroke-width="2"/><rect x="115" y="54" width="34" height="114" rx="16" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="191" y="54" width="34" height="114" rx="16" fill="#f8fafc" stroke="#334155" stroke-width="2"/><line x1="132" y1="202" x2="132" y2="146" stroke="#0f172a" stroke-width="5"/><line x1="208" y1="202" x2="208" y2="146" stroke="#0f172a" stroke-width="5"/><text x="132" y="42" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">(A)</text><text x="208" y="42" text-anchor="middle" font-size="13" font-weight="700" fill="#1e293b">(B)</text><text x="170" y="224" text-anchor="middle" font-size="12" fill="#475569">6V Battery</text></svg>"##;
+        let electro_s_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 240"><rect width="340" height="240" fill="#ffffff"/><rect x="65" y="96" width="210" height="106" rx="10" fill="#e0f2fe" stroke="#1e293b" stroke-width="2"/><rect x="115" y="54" width="34" height="114" rx="16" fill="#f8fafc" stroke="#334155" stroke-width="2"/><rect x="191" y="54" width="34" height="114" rx="16" fill="#f8fafc" stroke="#334155" stroke-width="2"/><line x1="132" y1="202" x2="132" y2="146" stroke="#0f172a" stroke-width="5"/><line x1="208" y1="202" x2="208" y2="146" stroke="#0f172a" stroke-width="5"/><text x="132" y="42" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">A: O2 (Anode)</text><text x="208" y="42" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">B: H2 (Cathode)</text><text x="170" y="224" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">Volume Ratio H2 : O2 = 2 : 1</text></svg>"##;
+
+        let stem_qs: Vec<(&str, QuestionPayload)> = vec![
+            ("demo_q_c8_pyth", {
+                let mut q = mk_q("short_answer", "MATH", "demo_qbank_math",
+                    "In right-angled $\\triangle ABC$ with $\\angle B = 90^\\circ$, $AB = 6\\text{ cm}$ and $BC = 8\\text{ cm}$. Find $AC$.",
+                    vec![], vec![], 2.0, None, None, None);
+                q.grade_level = 8;
+                q.ncert_chapter_id = Some("demo_ncert_8_mat_ch01".into());
+                q.answer_key = "10 cm".into();
+                q.explanation = Some("$AC = \\sqrt{6^2 + 8^2} = \\sqrt{100} = 10\\text{ cm}$.".into());
+                q.tags = vec!["ncf_2023".into(), "baudhayana_pythagoras".into(), "geometry_diagram".into()];
+                q.diagram = Some(QuestionDiagram::Geometry(GeometryDrawingSpec {
+                    view_box: [0.0, 0.0, 280.0, 200.0],
+                    alt_text: "Right triangle ABC right-angled at B with AB = 6 cm and BC = 8 cm".into(),
+                    caption: Some("Ganita Prakash Class 8 (Part 2) — Baudhayana-Pythagoras".into()),
+                    show_grid: Some(false),
+                    points: vec![
+                        GeometryPoint { id: "A".into(), x: 60.0, y: 40.0, label: Some("A".into()), label_offset: Some([-14.0, -4.0]), show_dot: Some(true) },
+                        GeometryPoint { id: "B".into(), x: 60.0, y: 160.0, label: Some("B".into()), label_offset: Some([-14.0, 14.0]), show_dot: Some(true) },
+                        GeometryPoint { id: "C".into(), x: 220.0, y: 160.0, label: Some("C".into()), label_offset: Some([10.0, 14.0]), show_dot: Some(true) },
+                    ],
+                    primitives: vec![
+                        GeometryPrimitive::Segment { from: "A".into(), to: "B".into(), style: None, ticks: None, parallel_arrows: None, label: Some("6 cm".into()), answer_only: None },
+                        GeometryPrimitive::Segment { from: "B".into(), to: "C".into(), style: None, ticks: None, parallel_arrows: None, label: Some("8 cm".into()), answer_only: None },
+                        GeometryPrimitive::Segment { from: "A".into(), to: "C".into(), style: None, ticks: None, parallel_arrows: None, label: Some("?".into()), answer_only: None },
+                        GeometryPrimitive::Segment { from: "A".into(), to: "C".into(), style: Some("dashed".into()), ticks: None, parallel_arrows: None, label: Some("10 cm".into()), answer_only: Some(true) },
+                        GeometryPrimitive::AngleArc { vertex: "B".into(), from: "A".into(), to: "C".into(), radius: Some(14.0), right_angle: Some(true), label: None, answer_only: None },
+                    ],
+                }));
+                q
+            }),
+            ("demo_q_c10_stomata", {
+                let mut q = mk_q("short_answer", "BIO", "demo_qbank_sci",
+                    "Identify parts **A, B, C, D** in the open stomatal apparatus and explain how **A** regulates the opening of **B**.",
+                    vec![], vec![], 2.0, None, None, None);
+                q.grade_level = 10;
+                q.ncert_chapter_id = Some("demo_ncert_10_sci_ch01".into());
+                q.answer_key = "A: Guard cell, B: Stomatal pore, C: Chloroplast, D: Epidermal cell".into();
+                q.explanation = Some("Water uptake makes guard cells turgid to open the pore; water loss closes it.".into());
+                q.tags = vec!["ncf_2023".into(), "life_processes".into(), "biology_diagram".into()];
+                q.diagram = Some(QuestionDiagram::Biology(BiologyDiagramSpec {
+                    template_id: Some("bio_stomata_open_closed".into()),
+                    base_svg: None,
+                    base_image_relpath: None,
+                    view_box: [0.0, 0.0, 360.0, 220.0],
+                    alt_text: "Open stomatal apparatus with callout pins A, B, C, D".into(),
+                    caption: Some("Class 10 Science — Stomatal Apparatus".into()),
+                    label_mode: "blank_letters".into(),
+                    callouts: vec![
+                        BiologyCallout { pin: "A".into(), anchor: [148.0, 110.0], label_pos: [48.0, 58.0], label: "Guard cell".into(), label_i18n: stomata_i18n, hide_in_question: Some(true) },
+                        BiologyCallout { pin: "B".into(), anchor: [180.0, 110.0], label_pos: [300.0, 58.0], label: "Stomatal pore".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "C".into(), anchor: [142.0, 134.0], label_pos: [48.0, 174.0], label: "Chloroplast".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "D".into(), anchor: [248.0, 152.0], label_pos: [300.0, 174.0], label: "Epidermal cell".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                    ],
+                }));
+                q
+            }),
+            ("demo_q_c10_electro", {
+                let mut q = mk_q("short_answer", "CHEM", "demo_qbank_sci",
+                    "In the given electrolysis of water apparatus, identify gases **A** (anode) and **B** (cathode) and explain their volume ratio.",
+                    vec![], vec![], 3.0, None, None, None);
+                q.grade_level = 10;
+                q.ncert_chapter_id = Some("demo_ncert_10_sci_ch01".into());
+                q.answer_key = "A: O2 (anode), B: H2 (cathode); 2:1 volume ratio".into();
+                q.explanation = Some("$2\\text{H}_2\\text{O}(l) \\to 2\\text{H}_2(g) + \\text{O}_2(g)$ produces twice the volume of hydrogen.".into());
+                q.tags = vec!["ncf_2023".into(), "electrolysis".into(), "chemistry_excalidraw".into()];
+                q.diagram = Some(QuestionDiagram::Excalidraw(ExcalidrawDiagramSpec {
+                    subject: "chemistry".into(),
+                    diagram_version: 1,
+                    alt_text: "Electrolysis of water apparatus with anode test tube A and cathode test tube B".into(),
+                    caption: Some("Electrolysis of Water (NCERT Class 10 Activity 1.7)".into()),
+                    scene_elements: vec![
+                        serde_json::json!({ "id": "trough", "type": "rectangle", "x": 65, "y": 96, "width": 210, "height": 106, "strokeColor": "#1e293b", "backgroundColor": "#e0f2fe", "fillStyle": "solid" }),
+                        serde_json::json!({ "id": "anode_lbl", "type": "text", "x": 96, "y": 28, "text": "O2 (Anode)", "fontSize": 14, "customData": { "mcraftRole": "callout_label", "pin": "A" } }),
+                        serde_json::json!({ "id": "cathode_lbl", "type": "text", "x": 196, "y": 28, "text": "H2 (Cathode)", "fontSize": 14, "customData": { "mcraftRole": "callout_label", "pin": "B" } }),
+                        serde_json::json!({ "id": "ratio_hint", "type": "text", "x": 105, "y": 214, "text": "Volume Ratio H2 : O2 = 2 : 1", "fontSize": 13, "strokeColor": "#059669", "customData": { "mcraftRole": "answer_only" } }),
+                    ],
+                    app_state: Some(serde_json::json!({ "viewBackgroundColor": "#ffffff", "gridSize": 20 })),
+                    files_manifest: HashMap::new(),
+                    question_svg: electro_q_svg.into(),
+                    solution_svg: Some(electro_s_svg.into()),
+                }));
+                q
+            }),
+            ("demo_q_c10_circle", {
+                let mut q = mk_q("mcq_single", "MATH", "demo_qbank_math",
+                    "From external point $P$ at distance $13\\text{ cm}$ from centre $O$ of a circle of radius $5\\text{ cm}$, tangent $PT$ is drawn. Find $PT$.",
+                    vec!["10 cm", "12 cm", "14 cm", "18 cm"], vec![1], 3.0, None, None, None);
+                q.grade_level = 10;
+                q.explanation = Some("Since $OT \\perp PT$, $PT = \\sqrt{13^2 - 5^2} = 12\\text{ cm}$.".into());
+                q.tags = vec!["circles".into(), "geometry_diagram".into()];
+                q.diagram = Some(QuestionDiagram::Geometry(GeometryDrawingSpec {
+                    view_box: [0.0, 0.0, 300.0, 200.0],
+                    alt_text: "Circle centered at O with radius OT = 5 cm and tangent PT".into(),
+                    caption: Some("Class 10 Maths — Circle Tangent".into()),
+                    show_grid: Some(false),
+                    points: vec![
+                        GeometryPoint { id: "O".into(), x: 100.0, y: 110.0, label: Some("O".into()), label_offset: Some([-16.0, 6.0]), show_dot: Some(true) },
+                        GeometryPoint { id: "T".into(), x: 128.0, y: 66.0, label: Some("T".into()), label_offset: Some([-4.0, -10.0]), show_dot: Some(true) },
+                        GeometryPoint { id: "P".into(), x: 248.0, y: 110.0, label: Some("P".into()), label_offset: Some([8.0, 6.0]), show_dot: Some(true) },
+                    ],
+                    primitives: vec![
+                        GeometryPrimitive::Circle { center: "O".into(), radius: 52.0, label: None, style: None },
+                        GeometryPrimitive::Segment { from: "O".into(), to: "T".into(), style: None, ticks: None, parallel_arrows: None, label: Some("5 cm".into()), answer_only: None },
+                        GeometryPrimitive::Segment { from: "O".into(), to: "P".into(), style: Some("dashed".into()), ticks: None, parallel_arrows: None, label: Some("13 cm".into()), answer_only: None },
+                        GeometryPrimitive::Segment { from: "T".into(), to: "P".into(), style: None, ticks: None, parallel_arrows: None, label: Some("?".into()), answer_only: None },
+                        GeometryPrimitive::Segment { from: "T".into(), to: "P".into(), style: Some("dashed".into()), ticks: None, parallel_arrows: None, label: Some("12 cm".into()), answer_only: Some(true) },
+                        GeometryPrimitive::AngleArc { vertex: "T".into(), from: "O".into(), to: "P".into(), radius: Some(12.0), right_angle: Some(true), label: None, answer_only: None },
+                    ],
+                }));
+                q
+            }),
+            ("demo_q_c1_math", {
+                let mut q = mk_q("mcq_single", "MATH", "demo_qbank_math",
+                    "Meena has 6 mangoes. How many more mangoes does she need to make 10?",
+                    vec!["3", "4", "5", "6"], vec![1], 1.0, None, None, None);
+                q.grade_level = 1; q.difficulty = "easy".into(); q.blooms_level = "remember".into();
+                q.tags = vec!["ncf_2023".into(), "joyful_maths".into()];
+                q
+            }),
+            ("demo_q_c6_flower", {
+                let mut q = mk_q("short_answer", "SCI", "demo_qbank_sci",
+                    "Identify parts **A (Petal), B (Sepal), C (Stamen), D (Pistil)** in the longitudinal section of a flower.",
+                    vec![], vec![], 2.0, None, None, None);
+                q.grade_level = 6;
+                q.answer_key = "A: Petal, B: Sepal, C: Stamen, D: Pistil".into();
+                q.tags = vec!["ncf_2023".into(), "curiosity".into(), "biology_diagram".into()];
+                q.diagram = Some(QuestionDiagram::Biology(BiologyDiagramSpec {
+                    template_id: Some("bio_flower_ls".into()),
+                    base_svg: None, base_image_relpath: None,
+                    view_box: [0.0, 0.0, 360.0, 220.0],
+                    alt_text: "Longitudinal section of a flower with pins A, B, C, D".into(),
+                    caption: Some("Curiosity Class 6 — Flower L.S.".into()),
+                    label_mode: "blank_letters".into(),
+                    callouts: vec![
+                        BiologyCallout { pin: "A".into(), anchor: [122.0, 74.0], label_pos: [48.0, 62.0], label: "Petal".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "B".into(), anchor: [126.0, 146.0], label_pos: [48.0, 160.0], label: "Sepal".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "C".into(), anchor: [216.0, 70.0], label_pos: [302.0, 62.0], label: "Stamen".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "D".into(), anchor: [180.0, 134.0], label_pos: [302.0, 160.0], label: "Pistil".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                    ],
+                }));
+                q
+            }),
+            ("demo_q_c11_mito", {
+                let mut q = mk_q("short_answer", "BIO", "demo_qbank_sci",
+                    "Identify **A, B, C, D** in the mitochondrion section. Why are infoldings **C** functionally important?",
+                    vec![], vec![], 2.0, None, None, None);
+                q.grade_level = 11;
+                q.answer_key = "A: Outer membrane, B: Inner membrane, C: Cristae, D: Matrix".into();
+                q.explanation = Some("Cristae increase inner surface area for ATP synthesis.".into());
+                q.tags = vec!["class_11".into(), "biology_diagram".into()];
+                q.diagram = Some(QuestionDiagram::Biology(BiologyDiagramSpec {
+                    template_id: Some("bio_mitochondria".into()),
+                    base_svg: None, base_image_relpath: None,
+                    view_box: [0.0, 0.0, 360.0, 220.0],
+                    alt_text: "Mitochondrion longitudinal section".into(),
+                    caption: Some("Class 11 Biology — Mitochondrion".into()),
+                    label_mode: "blank_letters".into(),
+                    callouts: vec![
+                        BiologyCallout { pin: "A".into(), anchor: [110.0, 58.0], label_pos: [46.0, 44.0], label: "Outer membrane".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "B".into(), anchor: [176.0, 74.0], label_pos: [302.0, 44.0], label: "Inner membrane".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "C".into(), anchor: [178.0, 122.0], label_pos: [46.0, 178.0], label: "Cristae".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "D".into(), anchor: [210.0, 110.0], label_pos: [302.0, 178.0], label: "Matrix".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                    ],
+                }));
+                q
+            }),
+            ("demo_q_c12_transcr", {
+                let mut q = mk_q("short_answer", "BIO", "demo_qbank_sci",
+                    "Identify **A–D** in the transcription unit and distinguish template from coding strand.",
+                    vec![], vec![], 3.0, None, None, None);
+                q.grade_level = 12;
+                q.answer_key = "A: Promoter, B: Structural gene, C: Terminator, D: Template strand".into();
+                q.tags = vec!["class_12".into(), "molecular_biology".into(), "biology_diagram".into()];
+                q.diagram = Some(QuestionDiagram::Biology(BiologyDiagramSpec {
+                    template_id: Some("bio_transcription_unit".into()),
+                    base_svg: None, base_image_relpath: None,
+                    view_box: [0.0, 0.0, 360.0, 220.0],
+                    alt_text: "DNA transcription unit schematic".into(),
+                    caption: Some("Class 12 Biology — Transcription Unit".into()),
+                    label_mode: "blank_letters".into(),
+                    callouts: vec![
+                        BiologyCallout { pin: "A".into(), anchor: [100.0, 82.0], label_pos: [52.0, 44.0], label: "Promoter".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "B".into(), anchor: [184.0, 82.0], label_pos: [184.0, 36.0], label: "Structural gene".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "C".into(), anchor: [262.0, 82.0], label_pos: [306.0, 44.0], label: "Terminator".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                        BiologyCallout { pin: "D".into(), anchor: [184.0, 128.0], label_pos: [184.0, 182.0], label: "Template strand (3'->5')".into(), label_i18n: HashMap::new(), hide_in_question: Some(true) },
+                    ],
+                }));
+                q
+            }),
+        ];
+        for (id, q) in &stem_qs {
+            upsert_json(pool, Table::Questions, id, 1, q)?;
+        }
+        track("questions_stem_diagrams", stem_qs.len());
     }
     track("questions", qs.len());
 

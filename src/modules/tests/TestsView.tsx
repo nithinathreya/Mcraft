@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Printer, CheckCircle2, AlertTriangle, RotateCcw, Pencil, Trash2, Check, Languages, KeyRound, Repeat, Upload, SlidersHorizontal, Play, Share2, ChevronDown, Wifi, QrCode, Tag, Send, Search, FilePlus2, GraduationCap, Save, Eye, EyeOff } from "lucide-react";
+import { Plus, Printer, CheckCircle2, AlertTriangle, RotateCcw, Pencil, Trash2, Check, Languages, KeyRound, Repeat, Upload, SlidersHorizontal, Play, Share2, ChevronDown, Wifi, QrCode, Tag, Send, Search, FilePlus2, GraduationCap, Save, Eye, EyeOff, PenTool } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { MathText } from "@/components/pdf/MathText";
 import { renderPdfMathHtml } from "@/components/pdf/pdfMathFormat";
@@ -9,12 +9,14 @@ import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
 import { TaxonomyChipBar } from "@/components/common/TaxonomyChipBar";
 import { TaxonomyTagModal } from "@/components/common/TaxonomyTagModal";
 import { DialCodeBadge } from "@/components/common/DialCodeBadge";
+import { DiagramEditorModal } from "@/components/common/DiagramEditorModal";
+import { QuestionDiagramRenderer } from "@/components/common/QuestionDiagramRenderer";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import { filterClassesForSession } from "@/lib/rbac";
 import { useAppStore } from "@/store/appStore";
 import { SARVAM_API_KEY_SETTING, translateTextWithSarvam } from "@/lib/sarvamTranslate";
 import { convertIndicScriptOffline } from "@/lib/indicOfflineScript";
-import type { CourseClassPayload, DialCodePayload, JsonDocument, QuestionPayload, QuizRuntimeConfig, TaxonomyMappingPayload, TestExamPayload } from "@/lib/types";
+import type { CourseClassPayload, DialCodePayload, ExcalidrawDiagramSpec, JsonDocument, QuestionDiagram, QuestionPayload, QuizRuntimeConfig, TaxonomyMappingPayload, TestExamPayload } from "@/lib/types";
 import { BulkQuestionImportModal } from "./BulkQuestionImportModal";
 import { DEFAULT_QUIZ_CONFIG, QuizSettingsDrawer } from "./QuizSettingsDrawer";
 import { InteractiveQuizRunner } from "./InteractiveQuizRunner";
@@ -77,6 +79,12 @@ export const TestsView: React.FC = () => {
   const [newExplanation, setNewExplanation] = useState("");
   const [newLoCode, setNewLoCode] = useState("");
   const [newTagsRaw, setNewTagsRaw] = useState("");
+  const [newDiagram, setNewDiagram] = useState<QuestionDiagram | null>(null);
+  const [diagramModalTarget, setDiagramModalTarget] = useState<
+    | null
+    | { mode: "new" }
+    | { mode: "existing"; question: JsonDocument<QuestionPayload> }
+  >(null);
   const [showMoreFields, setShowMoreFields] = useState(false);
   const [questionFilter, setQuestionFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
@@ -529,6 +537,7 @@ export const TestsView: React.FC = () => {
       tags: parsedTags,
       numerical_answer: parsedNum != null && Number.isFinite(parsedNum) ? parsedNum : null,
       numerical_tolerance: parsedTol != null && Number.isFinite(parsedTol) ? parsedTol : null,
+      diagram: newDiagram,
     });
     const nextQuestions = [created, ...questions];
     setQuestions(nextQuestions);
@@ -551,6 +560,7 @@ export const TestsView: React.FC = () => {
     setNewExplanation("");
     setNewLoCode("");
     setNewTagsRaw("");
+    setNewDiagram(null);
     await refreshBankSummary();
     setSaveStatus("saved");
     setLastSavedAt(new Date());
@@ -1698,6 +1708,33 @@ export const TestsView: React.FC = () => {
                 </label>
               </div>
             )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDiagramModalTarget({ mode: "new" })}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/40 bg-[var(--accent-subtle)] px-2.5 text-xs font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-white"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                {newDiagram ? "Edit Diagram in Excalidraw" : "Draw Diagram in Excalidraw (Math / Chem / Bio)"}
+              </button>
+              {newDiagram && (
+                <button
+                  type="button"
+                  onClick={() => setNewDiagram(null)}
+                  className="text-xs text-[var(--status-danger)] hover:underline"
+                >
+                  Remove Diagram
+                </button>
+              )}
+            </div>
+            {newDiagram && (
+              <QuestionDiagramRenderer
+                diagram={newDiagram}
+                mode="question"
+                compact
+                onEdit={() => setDiagramModalTarget({ mode: "new" })}
+              />
+            )}
             {isMcqType(newType) && (
               <div className="space-y-2 pt-1">
                 <div className="grid grid-cols-2 gap-2 text-xs">
@@ -2173,6 +2210,24 @@ export const TestsView: React.FC = () => {
                       <p className="mt-1 whitespace-pre-wrap">
                         <MathText text={q.payload.stem} />
                       </p>
+                      {q.payload.diagram ? (
+                        <div className="mt-2">
+                          <QuestionDiagramRenderer
+                            diagram={q.payload.diagram}
+                            mode="question"
+                            compact
+                            onEdit={() => setDiagramModalTarget({ mode: "existing", question: q })}
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDiagramModalTarget({ mode: "existing", question: q })}
+                          className="mt-1.5 inline-flex items-center gap-1 rounded border border-[var(--border-default)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                        >
+                          <PenTool className="h-2.5 w-2.5" /> Add Excalidraw Diagram
+                        </button>
+                      )}
                       {q.payload.code_block && (
                         <pre className="mt-2 overflow-x-auto rounded bg-slate-900 p-2.5 font-mono text-[11px] text-slate-100">
                           <code>{q.payload.code_block}</code>
@@ -2426,6 +2481,38 @@ export const TestsView: React.FC = () => {
         }
         onCancel={() => setExamPendingDelete(null)}
         onConfirm={handleConfirmDeleteExam}
+      />
+
+      <DiagramEditorModal
+        open={Boolean(diagramModalTarget)}
+        onClose={() => setDiagramModalTarget(null)}
+        initialDiagram={
+          diagramModalTarget?.mode === "new"
+            ? newDiagram
+            : diagramModalTarget?.mode === "existing"
+            ? diagramModalTarget.question.payload.diagram ?? null
+            : null
+        }
+        defaultSubject={
+          (activePaperPayload?.subject_code || "").toUpperCase().includes("BIO")
+            ? "biology"
+            : (activePaperPayload?.subject_code || "").toUpperCase().includes("CHEM")
+            ? "chemistry"
+            : "math"
+        }
+        onSave={async (spec: ExcalidrawDiagramSpec) => {
+          if (!diagramModalTarget) return;
+          if (diagramModalTarget.mode === "new") {
+            setNewDiagram(spec);
+            showToast("Attached Excalidraw diagram to new question.");
+            return;
+          }
+          const qDoc = diagramModalTarget.question;
+          const updatedPayload: QuestionPayload = { ...qDoc.payload, diagram: spec };
+          const saved = await tauriApi.upsertQuestion(updatedPayload, qDoc.id);
+          setQuestions((prev) => prev.map((x) => (x.id === saved.id ? saved : x)));
+          showToast("Saved Excalidraw diagram to question.");
+        }}
       />
     </div>
   );

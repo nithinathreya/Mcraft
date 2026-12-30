@@ -1,4 +1,5 @@
 use crate::domain::test_exam::{QuestionPayload, QuizRuntimeConfig};
+use crate::engines::diagram_svg::render_question_diagram_svg;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -12,6 +13,9 @@ struct HtmlQuizQuestion {
     options: Vec<String>,
     correct: Vec<usize>,
     explanation: Option<String>,
+    question_svg: Option<String>,
+    solution_svg: Option<String>,
+    diagram_alt: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -62,6 +66,20 @@ pub fn compile_standalone_quiz_html(
                 } else {
                     q.question_type.clone()
                 };
+                let question_svg = q
+                    .diagram
+                    .as_ref()
+                    .map(|d| render_question_diagram_svg(d, "question", &q.language_code));
+                let solution_svg = q
+                    .solution_diagram
+                    .as_ref()
+                    .map(|d| render_question_diagram_svg(d, "solution", &q.language_code))
+                    .or_else(|| {
+                        q.diagram
+                            .as_ref()
+                            .map(|d| render_question_diagram_svg(d, "solution", &q.language_code))
+                    });
+                let diagram_alt = q.diagram.as_ref().map(|d| d.alt_text().to_string());
                 HtmlQuizQuestion {
                     id: id.clone(),
                     qtype,
@@ -72,6 +90,9 @@ pub fn compile_standalone_quiz_html(
                     options: q.options.clone(),
                     correct,
                     explanation: q.explanation.clone(),
+                    question_svg,
+                    solution_svg,
+                    diagram_alt,
                 }
             })
             .collect(),
@@ -194,6 +215,7 @@ pub fn compile_standalone_quiz_html(
         <span id="qBadge"></span>
       </div>
       <p id="qStem" class="stem"></p>
+      <div id="qDiagram" class="hidden" style="margin:0 0 12px;padding:10px;background:#fff;border:1px solid var(--border);border-radius:10px;text-align:center;"></div>
       <pre id="qCode" class="code hidden"><code></code></pre>
       <div id="qOpts" class="opts"></div>
       <div id="qFeedback" class="feedback hidden"></div>
@@ -319,6 +341,16 @@ pub fn compile_standalone_quiz_html(
     $("qCounter").textContent = "Question " + (current + 1) + " of " + session.length;
     $("qBadge").textContent = (isMulti ? "Multi-Choice" : "Single-Choice") + " • " + q.marks + " mark(s)";
     $("qStem").textContent = q.stem;
+    const diagEl = $("qDiagram");
+    if (q.question_svg) {{
+      diagEl.classList.remove("hidden");
+      diagEl.innerHTML = q.question_svg;
+      const svg = diagEl.querySelector("svg");
+      if (svg) {{ svg.style.maxWidth = "100%"; svg.style.height = "auto"; svg.style.maxHeight = "300px"; }}
+    }} else {{
+      diagEl.classList.add("hidden");
+      diagEl.innerHTML = "";
+    }}
     const codeEl = $("qCode");
     if (q.code) {{
       codeEl.classList.remove("hidden");
@@ -392,7 +424,7 @@ pub fn compile_standalone_quiz_html(
       else if (g.status === "partial") partial++;
       else if (g.status === "wrong") wrong++;
       else unanswered++;
-      return {{ number: idx + 1, id: q.id, stem: q.stem, status: g.status, earned: g.earned, max: q.marks, picked: answers[q.id] || [], correct: q.correct, options: q.options, explanation: q.explanation }};
+      return {{ number: idx + 1, id: q.id, stem: q.stem, status: g.status, earned: g.earned, max: q.marks, picked: answers[q.id] || [], correct: q.correct, options: q.options, explanation: q.explanation, solution_svg: q.solution_svg }};
     }});
     earned = Math.round(earned * 100) / 100;
     max = Math.round(max * 100) / 100;
@@ -412,6 +444,14 @@ pub fn compile_standalone_quiz_html(
       div.className = "feedback " + (d.status === "correct" ? "ok" : d.status === "partial" ? "partial" : "bad");
       const rightTxt = d.correct.map((ci) => String.fromCharCode(65 + ci) + ") " + (d.options[ci] || "")).join(" | ");
       div.textContent = "Q" + d.number + " [" + d.status.toUpperCase() + " " + d.earned + "/" + d.max + "] " + d.stem + " — Correct: " + rightTxt + (d.explanation ? " | Note: " + d.explanation : "");
+      if (d.solution_svg) {{
+        const wrap = document.createElement("div");
+        wrap.style.cssText = "margin-top:8px;padding:8px;background:#fff;border-radius:8px;text-align:center;";
+        wrap.innerHTML = d.solution_svg;
+        const svg = wrap.querySelector("svg");
+        if (svg) {{ svg.style.maxWidth = "100%"; svg.style.height = "auto"; svg.style.maxHeight = "260px"; }}
+        div.appendChild(wrap);
+      }}
       list.appendChild(div);
     }});
   }}
@@ -506,6 +546,8 @@ mod tests {
             numerical_answer: None,
             numerical_tolerance: None,
             matching_pairs: vec![],
+            diagram: None,
+            solution_diagram: None,
         };
         let html = compile_standalone_quiz_html(
             "XSS <Test>",

@@ -264,16 +264,24 @@ export function buildDefaultIndianCurriculumLibrary(): McraftLibraryItem[] {
   ];
 }
 
+import { buildAllStemDiagramLibrary } from "./stemDiagramLibrary";
+
 export async function loadOrSeedCurriculumLibrary(): Promise<McraftLibraryItem[]> {
+  const stemDefaults = buildAllStemDiagramLibrary();
   try {
     const rustItems = (await tauriApi.getOrSeedMindmapLibrary()) as McraftLibraryItem[];
     if (Array.isArray(rustItems) && rustItems.length > 0) {
+      const existingIds = new Set(rustItems.map((it) => it.id));
+      const missingStem = stemDefaults.filter((it) => !existingIds.has(it.id));
+      if (missingStem.length > 0) {
+        return [...rustItems, ...missingStem];
+      }
       return rustItems;
     }
   } catch {
     // Fall back to local defaults in non-Tauri preview
   }
-  const defaults = buildDefaultIndianCurriculumLibrary();
+  const defaults = [...buildDefaultIndianCurriculumLibrary(), ...stemDefaults];
   try {
     await tauriApi.setAppSetting(MINDMAP_LIBRARY_SETTING_KEY, defaults);
   } catch {

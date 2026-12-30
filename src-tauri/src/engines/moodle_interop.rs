@@ -102,6 +102,8 @@ fn default_question(stem: String, qtype: String) -> QuestionPayload {
         numerical_answer: None,
         numerical_tolerance: None,
         matching_pairs: Vec::new(),
+        diagram: None,
+        solution_diagram: None,
     }
 }
 

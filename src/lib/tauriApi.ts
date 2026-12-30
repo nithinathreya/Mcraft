@@ -3206,6 +3206,78 @@ export const tauriApi = {
   ): Promise<import("./types").QumlImportResult> =>
     callIpc("import_quml_question_set", { rawJson, commit }),
 
+  importNcertQaBundle: async (params: {
+    filePath?: string | null;
+    rawContent?: string | null;
+    formatHint?: "auto" | "json" | "jsonl" | "csv";
+    dryRun: boolean;
+  }): Promise<import("./types").NcertQaImportSummary> => {
+    if (!shouldUseRemoteOrTauri()) {
+      const text = params.rawContent?.trim() ?? "";
+      return {
+        format_detected: params.formatHint && params.formatHint !== "auto" ? params.formatHint : "json",
+        dry_run: params.dryRun,
+        total_seen: text ? text.split("\n").filter(Boolean).length : 0,
+        imported_count: 0,
+        skipped_duplicates: 0,
+        diagrams_validated: 0,
+        invalid_count: 0,
+        warnings: ["Browser preview mode: open desktop MCraft to persist imported Q&A into SQLCipher."],
+        sample_stems: [],
+      };
+    }
+    return callIpc("import_ncert_qa_bundle", {
+      filePath: params.filePath ?? null,
+      rawContent: params.rawContent ?? null,
+      formatHint: params.formatHint ?? "auto",
+      dryRun: params.dryRun,
+    });
+  },
+  listNcertQaCoverage: async (): Promise<import("./types").NcertQaCoverageRow[]> => {
+    if (!shouldUseRemoteOrTauri()) return [];
+    return callIpc("list_ncert_qa_coverage");
+  },
+  renderQuestionDiagramSvg: async (
+    diagram: import("./types").QuestionDiagram,
+    mode: "question" | "solution" | "print",
+    langCode = "en"
+  ): Promise<string> => {
+    if (!shouldUseRemoteOrTauri()) {
+      if (diagram.kind === "excalidraw") {
+        return mode === "solution" && diagram.solution_svg
+          ? diagram.solution_svg
+          : diagram.question_svg;
+      }
+      if (diagram.kind === "svg") return diagram.svg_markup;
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120"><rect width="320" height="120" fill="#f8fafc" stroke="#cbd5e1"/><text x="160" y="64" text-anchor="middle" font-size="12" fill="#334155">${diagram.alt_text}</text></svg>`;
+    }
+    return callIpc("render_question_diagram_svg", {
+      diagram,
+      mode,
+      langCode,
+    });
+  },
+  sanitizeExcalidrawDiagramSvgs: async (
+    questionSvg: string,
+    solutionSvg?: string | null
+  ): Promise<{ question_svg: string; solution_svg?: string | null }> => {
+    if (!shouldUseRemoteOrTauri()) {
+      const strip = (s: string) =>
+        s
+          .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+          .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject\s*>/gi, "")
+          .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+      return {
+        question_svg: strip(questionSvg),
+        solution_svg: solutionSvg ? strip(solutionSvg) : null,
+      };
+    }
+    return callIpc("sanitize_excalidraw_diagram_svgs", {
+      questionSvg,
+      solutionSvg: solutionSvg ?? null,
+    });
+  },
+
   ensureSchoolSigningKey: async (): Promise<import("./types").IssuerKeySummary> =>
     callIpc("ensure_school_signing_key"),
   exportIssuerPublicKey: async (): Promise<Record<string, unknown>> =>

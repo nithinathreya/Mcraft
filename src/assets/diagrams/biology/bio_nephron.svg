@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Nephron Schematic">
+  <g stroke="#1e293b" stroke-width="2" fill="none">
+    <path d="M98,64 C70,64 68,112 98,112" stroke="#0284c7" stroke-width="5" fill="#e0f2fe"/>
+    <circle cx="96" cy="88" r="14" fill="#fca5a5" stroke="#b91c1c"/>
+    <path d="M98,112 C126,112 126,76 154,76 C174,76 174,106 174,174 C174,196 208,196 208,174 C208,120 212,76 236,76 L266,76" stroke="#0369a1" stroke-width="5"/>
+    <line x1="266" y1="32" x2="266" y2="196" stroke="#b45309" stroke-width="7"/>
+  </g>
+</svg>

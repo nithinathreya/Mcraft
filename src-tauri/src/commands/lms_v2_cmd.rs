@@ -2165,6 +2165,8 @@ mod tests {
                 numerical_answer: None,
                 numerical_tolerance: None,
                 matching_pairs: vec![],
+                diagram: None,
+                solution_diagram: None,
             },
             QuestionPayload {
                 grade_level: 10,
@@ -2197,6 +2199,8 @@ mod tests {
                 numerical_answer: None,
                 numerical_tolerance: None,
                 matching_pairs: vec![],
+                diagram: None,
+                solution_diagram: None,
             },
         ];
         let report = validate_blueprint_core(10, &qs);

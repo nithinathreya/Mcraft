@@ -16,6 +16,12 @@ pub struct NcertBookPayload {
     pub highlights: Vec<NcertHighlight>,
     #[serde(default)]
     pub markups: Vec<NcertMarkup>,
+    #[serde(default)]
+    pub edition: Option<String>, // "ncf_2023" | "legacy"
+    #[serde(default)]
+    pub replaced_titles: Vec<String>,
+    #[serde(default)]
+    pub qa_source_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

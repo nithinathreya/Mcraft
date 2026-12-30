@@ -1,8 +1,8 @@
 import React, { useRef, useState } from "react";
-import { X, Upload, AlertTriangle, CheckCircle2, FileCode2, FileText, FolderOpen } from "lucide-react";
+import { X, Upload, AlertTriangle, CheckCircle2, FileCode2, FileText, FolderOpen, ExternalLink, Database } from "lucide-react";
 import { MathText } from "@/components/pdf/MathText";
-import { tauriApi } from "@/lib/tauriApi";
-import type { BulkImportDefaults, BulkParseResult, JsonDocument, QuestionPayload } from "@/lib/types";
+import { openExternalUrl, tauriApi } from "@/lib/tauriApi";
+import type { BulkImportDefaults, BulkParseResult, JsonDocument, NcertQaImportSummary, QuestionPayload } from "@/lib/types";
 
 interface BulkQuestionImportModalProps {
   open: boolean;
@@ -37,7 +37,8 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
   onClose,
   onImported,
 }) => {
-  const [mode, setMode] = useState<"text" | "json" | "quml">("text");
+  const [mode, setMode] = useState<"text" | "json" | "quml" | "ncert">("text");
+  const [ncertSummary, setNcertSummary] = useState<NcertQaImportSummary | null>(null);
   const [rawInput, setRawInput] = useState("");
   const [defaults, setDefaults] = useState<BulkImportDefaults>({
     grade_level: 10,
@@ -63,12 +64,22 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
       const content = typeof reader.result === "string" ? reader.result : "";
       setRawInput(content);
       setPreview(null);
-      if (file.name.toLowerCase().includes(".quml")) {
+      setNcertSummary(null);
+      const lower = file.name.toLowerCase();
+      if (lower.includes(".quml")) {
         setMode("quml");
-      } else if (file.name.toLowerCase().endsWith(".json")) {
+      } else if (lower.endsWith(".jsonl") || lower.endsWith(".csv")) {
+        setMode("ncert");
+      } else if (lower.endsWith(".json")) {
         try {
           const parsed = JSON.parse(content);
-          setMode(parsed && parsed.quml_version ? "quml" : "json");
+          setMode(
+            parsed && parsed.quml_version
+              ? "quml"
+              : parsed && parsed.schema === "mcraft_ncert_qa_v1"
+              ? "ncert"
+              : "json"
+          );
         } catch {
           setMode("json");
         }
@@ -89,6 +100,16 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
     if (!rawInput.trim()) return;
     setParsing(true);
     try {
+      if (mode === "ncert") {
+        const sum = await tauriApi.importNcertQaBundle({
+          rawContent: rawInput,
+          formatHint: "auto",
+          dryRun: true,
+        });
+        setNcertSummary(sum);
+        setPreview(null);
+        return;
+      }
       const res =
         mode === "text"
           ? await tauriApi.parseBulkQuestionsText(rawInput, defaults)
@@ -113,6 +134,28 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
   };
 
   const handleCommit = async () => {
+    if (mode === "ncert") {
+      if (!rawInput.trim()) return;
+      setCommitting(true);
+      setError(null);
+      try {
+        const sum = await tauriApi.importNcertQaBundle({
+          rawContent: rawInput,
+          formatHint: "auto",
+          dryRun: false,
+        });
+        setNcertSummary(sum);
+        const refreshed = await tauriApi.listQuestions();
+        onImported(refreshed);
+        setRawInput("");
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setCommitting(false);
+      }
+      return;
+    }
     if (!preview || preview.parsed.length === 0) return;
     setCommitting(true);
     setError(null);
@@ -181,6 +224,7 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
                   onClick={() => {
                     setMode("quml");
                     setPreview(null);
+                    setNcertSummary(null);
                   }}
                   className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium ${
                     mode === "quml" ? "bg-[var(--bg-surface)] shadow-xs" : "text-[var(--text-muted)]"
@@ -188,12 +232,25 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
                 >
                   <Upload className="h-3.5 w-3.5" /> QuML JSON
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("ncert");
+                    setPreview(null);
+                    setNcertSummary(null);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium ${
+                    mode === "ncert" ? "bg-[var(--bg-surface)] shadow-xs" : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  <Database className="h-3.5 w-3.5" /> NCERT Dataset
+                </button>
               </div>
               <div className="flex items-center gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".txt,.json,.quml.json"
+                  accept=".txt,.json,.jsonl,.csv,.quml.json"
                   onChange={handleLoadFile}
                   className="hidden"
                 />
@@ -215,6 +272,39 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
                 )}
               </div>
             </div>
+
+            {mode === "ncert" && (
+              <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[11px]">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  Curated Open-Source NCERT Datasets (on-demand download &amp; import):
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    ["KadamParth/Ncert_dataset", "https://huggingface.co/datasets/KadamParth/Ncert_dataset"],
+                    ["FoundryAILabs k12-4.9m", "https://huggingface.co/datasets/FoundryAILabs/k12-indian-curriculum-4.9m"],
+                    ["neural-arun/neet-bot", "https://github.com/neural-arun/neet-bot"],
+                    ["srigalibe/NCERT Maths", "https://github.com/srigalibe/NCERT_India_Grade_Mathematics"],
+                    ["Bioicons (MIT/CC0 SVG)", "https://github.com/duerrsimon/bioicons"],
+                  ].map(([label, url]) => (
+                    <button
+                      key={url}
+                      type="button"
+                      onClick={() => openExternalUrl(url)}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                    >
+                      {label} <ExternalLink className="h-2.5 w-2.5" />
+                    </button>
+                  ))}
+                </div>
+                {ncertSummary && (
+                  <div className="rounded border border-emerald-600/30 bg-emerald-500/10 p-2 text-emerald-900 dark:text-emerald-200">
+                    <strong>Dry-Run ({ncertSummary.format_detected.toUpperCase()}):</strong>{" "}
+                    {ncertSummary.imported_count} new • {ncertSummary.skipped_duplicates} duplicate(s) skipped •{" "}
+                    {ncertSummary.diagrams_validated} diagram(s) validated • {ncertSummary.invalid_count} invalid.
+                  </div>
+                )}
+              </div>
+            )}
 
             {mode === "text" && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -420,12 +510,19 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
           <button
             type="button"
             onClick={handleCommit}
-            disabled={!preview || preview.parsed.length === 0 || committing}
+            disabled={
+              committing ||
+              (mode === "ncert"
+                ? !ncertSummary || ncertSummary.imported_count === 0
+                : !preview || preview.parsed.length === 0)
+            }
             className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--text-on-accent)] disabled:opacity-50"
           >
             <Upload className="h-3.5 w-3.5" />
             {committing
               ? "Importing..."
+              : mode === "ncert"
+              ? `Import ${ncertSummary?.imported_count ?? 0} Unique Q&A Row(s)`
               : `Import ${preview?.parsed.length ?? 0} Question(s) to Bank`}
           </button>
         </div>

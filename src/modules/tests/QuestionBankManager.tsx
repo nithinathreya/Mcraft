@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Database, Download, Upload, Plus, Search, ChevronDown, Check } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
+import { ResponsiveScrollTable } from "@/components/common/ResponsiveScrollTable";
+import { QuestionDiagramRenderer } from "@/components/common/QuestionDiagramRenderer";
 import { MathText } from "@/components/pdf/MathText";
 import { tauriApi } from "@/lib/tauriApi";
-import type { JsonDocument, QuestionBankPayload, QuestionPayload } from "@/lib/types";
+import type {
+  JsonDocument,
+  NcertQaCoverageRow,
+  QuestionBankPayload,
+  QuestionPayload,
+} from "@/lib/types";
 
 export const QuestionBankManager: React.FC = () => {
   const [banks, setBanks] = useState<JsonDocument<QuestionBankPayload>[]>([]);
@@ -11,6 +18,9 @@ export const QuestionBankManager: React.FC = () => {
   const [newBankName, setNewBankName] = useState("");
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<string>("all");
+  const [diagramFilter, setDiagramFilter] = useState<"all" | "any" | "math" | "chemistry" | "biology">("all");
+  const [coverageRows, setCoverageRows] = useState<NcertQaCoverageRow[]>([]);
+  const [showCoverage, setShowCoverage] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [programTagFilter, setProgramTagFilter] = useState<string>("");
   const [taxonomyMatchedBankIds, setTaxonomyMatchedBankIds] = useState<Set<string> | null>(null);
@@ -23,6 +33,10 @@ export const QuestionBankManager: React.FC = () => {
   const loadBanks = useCallback(async () => {
     const list = await tauriApi.listQuestionBanks();
     setBanks(list);
+    tauriApi
+      .listNcertQaCoverage()
+      .then(setCoverageRows)
+      .catch(() => setCoverageRows([]));
   }, []);
 
   const runSearch = useCallback(async () => {
@@ -135,6 +149,21 @@ export const QuestionBankManager: React.FC = () => {
 
   const filteredResults = results.filter((q) => {
     if (typeFilter !== "all" && q.payload.question_type !== typeFilter) return false;
+    if (diagramFilter !== "all") {
+      const d = q.payload.diagram;
+      if (!d) return false;
+      if (diagramFilter !== "any") {
+        const subj =
+          d.kind === "excalidraw"
+            ? d.subject
+            : d.kind === "geometry"
+            ? "math"
+            : d.kind === "biology"
+            ? "biology"
+            : "general";
+        if (subj !== diagramFilter) return false;
+      }
+    }
     if (taxonomyMatchedBankIds && q.payload.bank_id && !taxonomyMatchedBankIds.has(q.payload.bank_id)) {
       return false;
     }
@@ -366,6 +395,77 @@ export const QuestionBankManager: React.FC = () => {
               className="h-6 w-28 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 text-[10px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="font-semibold text-[var(--text-muted)]">Diagrams:</span>
+              {(
+                [
+                  ["all", "All"],
+                  ["any", "Has Diagram"],
+                  ["math", "Math"],
+                  ["chemistry", "Chemistry"],
+                  ["biology", "Biology"],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setDiagramFilter(val)}
+                  className={`rounded-full border px-2 py-0.5 font-medium transition ${
+                    diagramFilter === val
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
+                      : "border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCoverage((v) => !v)}
+              className="rounded border border-[var(--border-default)] px-2 py-0.5 font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              {showCoverage ? "Hide Class 1–12 Matrix" : `Class 1–12 Matrix (${coverageRows.length})`}
+            </button>
+          </div>
+          {showCoverage && (
+            <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
+              <ResponsiveScrollTable>
+                <table className="w-full min-w-[440px] text-left text-[11px]">
+                  <thead className="border-b border-[var(--border-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
+                    <tr>
+                      <th className="px-2 py-1">Class</th>
+                      <th className="px-2 py-1">Subject</th>
+                      <th className="px-2 py-1 text-right">Questions</th>
+                      <th className="px-2 py-1 text-right">Diagrams</th>
+                      <th className="px-2 py-1 text-right">Math / Chem / Bio</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {coverageRows.map((row) => (
+                      <tr key={`${row.grade_level}-${row.subject_code}`}>
+                        <td className="px-2 py-1 font-medium">Class {row.grade_level}</td>
+                        <td className="px-2 py-1">{row.subject_code}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{row.question_count}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{row.diagram_count}</td>
+                        <td className="px-2 py-1 text-right tabular-nums text-[var(--text-muted)]">
+                          {row.math_diagrams} / {row.chemistry_diagrams} / {row.biology_diagrams}
+                        </td>
+                      </tr>
+                    ))}
+                    {coverageRows.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-2 py-3 text-center text-[var(--text-muted)]">
+                          No coverage data yet. Seed demo data or import an NCERT Q&amp;A dataset.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </ResponsiveScrollTable>
+            </div>
+          )}
           <div className="max-h-72 divide-y divide-[var(--border-subtle)] overflow-y-auto">
             {filteredResults.map((q) => (
               <div key={q.id} className="space-y-1 py-2.5 text-xs">
@@ -385,6 +485,9 @@ export const QuestionBankManager: React.FC = () => {
                 <p className="mt-0.5 font-medium">
                   <MathText text={q.payload.stem} />
                 </p>
+                {q.payload.diagram && (
+                  <QuestionDiagramRenderer diagram={q.payload.diagram} mode="question" compact />
+                )}
                 {q.payload.secondary_stem && (
                   <p className="mt-0.5 text-[var(--text-secondary)]">
                     <MathText text={q.payload.secondary_stem} />

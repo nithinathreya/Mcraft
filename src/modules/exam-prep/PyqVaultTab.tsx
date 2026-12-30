@@ -48,6 +48,7 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
   } | null>(null);
   const [query, setQuery] = useState("");
   const [yearFilter, setYearFilter] = useState<string>("all");
+  const [sourceKind, setSourceKind] = useState<"all" | "pyq" | "ncert">("all");
 
   const loadSeqRef = useRef(0);
 
@@ -224,6 +225,13 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
     const q = query.trim().toLowerCase();
     return papers.filter((p) => {
       if (yearFilter !== "all" && String(p.payload.year) !== yearFilter) return false;
+      if (sourceKind !== "all") {
+        const isNcert =
+          p.payload.session_or_set.toLowerCase().includes("ncert") ||
+          p.payload.board_code.toUpperCase() === "NCERT";
+        if (sourceKind === "ncert" && !isNcert) return false;
+        if (sourceKind === "pyq" && isNcert) return false;
+      }
       if (!q) return true;
       return (
         p.payload.subject_code.toLowerCase().includes(q) ||
@@ -231,7 +239,7 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
         String(p.payload.year).includes(q)
       );
     });
-  }, [papers, query, yearFilter]);
+  }, [papers, query, yearFilter, sourceKind]);
 
   return (
     <div className="space-y-4">
@@ -298,6 +306,26 @@ export const PyqVaultTab: React.FC<PyqVaultTabProps> = ({
             />
           </div>
           <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                ["all", "All Sources"],
+                ["pyq", "Board/JEE/NEET PYQs"],
+                ["ncert", "NCERT Q&A"],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setSourceKind(k)}
+                className={`h-7 rounded-md px-2.5 text-[11px] font-medium ${
+                  sourceKind === k
+                    ? "bg-[var(--accent-subtle)] text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
+                    : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
             <button
               type="button"
               onClick={() => setYearFilter("all")}

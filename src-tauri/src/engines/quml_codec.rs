@@ -2,7 +2,7 @@
 //! Preserves KaTeX expressions, Indic Unicode, Bloom's taxonomy level, NCERT LO / competency code,
 //! and NCERT chapter links with clear row-level validation errors on import.
 
-use crate::domain::test_exam::QuestionPayload;
+use crate::domain::test_exam::{QuestionDiagram, QuestionPayload};
 use crate::error::AppError;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -52,6 +52,10 @@ pub struct QumlItem {
     pub tags: Vec<String>,
     #[serde(default)]
     pub matching_pairs: Vec<(String, String)>,
+    #[serde(default)]
+    pub diagram: Option<QuestionDiagram>,
+    #[serde(default)]
+    pub solution_diagram: Option<QuestionDiagram>,
 }
 
 fn default_marks() -> f64 {
@@ -170,6 +174,8 @@ pub fn export_questions_to_quml(
                 language_code: q.language_code.clone(),
                 tags: q.tags.clone(),
                 matching_pairs: q.matching_pairs.clone(),
+                diagram: q.diagram.clone(),
+                solution_diagram: q.solution_diagram.clone(),
             }
         })
         .collect();
@@ -347,6 +353,8 @@ pub fn import_questions_from_quml(raw_json: &str) -> Result<QumlImportResult, Ap
             numerical_answer,
             numerical_tolerance,
             matching_pairs,
+            diagram: item.diagram.clone(),
+            solution_diagram: item.solution_diagram.clone(),
         });
     }
 
@@ -393,6 +401,8 @@ mod tests {
             numerical_answer: None,
             numerical_tolerance: None,
             matching_pairs: vec![],
+            diagram: None,
+            solution_diagram: None,
         };
 
         let set = export_questions_to_quml(
@@ -448,5 +458,69 @@ mod tests {
         assert_eq!(res.valid_questions.len(), 1);
         assert_eq!(res.errors.len(), 1);
         assert_eq!(res.errors[0].identifier, "bad_1");
+    }
+
+    #[test]
+    fn quml_round_trip_preserves_excalidraw_diagram_and_solution_diagram() {
+        use crate::domain::test_exam::ExcalidrawDiagramSpec;
+        use std::collections::HashMap;
+        let q = QuestionPayload {
+            grade_level: 10,
+            subject_code: "CHEM".into(),
+            question_type: "short_answer".into(),
+            difficulty: "medium".into(),
+            blooms_level: "understand".into(),
+            language_code: "en".into(),
+            ncert_chapter_id: None,
+            marks: 3.0,
+            stem: "Identify gases A and B.".into(),
+            options: vec![],
+            answer_key: "A: O2, B: H2".into(),
+            rubric_keywords: vec![],
+            version: 1,
+            status: "ready".into(),
+            parent_question_id: None,
+            correct_option_indices: vec![],
+            code_block: None,
+            code_language: None,
+            explanation: Some("2:1 ratio".into()),
+            image_relpath: None,
+            bank_id: None,
+            category_id: None,
+            tags: vec!["electrolysis".into()],
+            ncert_lo_code: None,
+            secondary_language_code: None,
+            secondary_stem: None,
+            secondary_options: vec![],
+            numerical_answer: None,
+            numerical_tolerance: None,
+            matching_pairs: vec![],
+            diagram: Some(QuestionDiagram::Excalidraw(ExcalidrawDiagramSpec {
+                subject: "chemistry".into(),
+                diagram_version: 1,
+                alt_text: "Electrolysis cell".into(),
+                caption: Some("Activity 1.7".into()),
+                scene_elements: vec![serde_json::json!({ "id": "t1", "type": "rectangle" })],
+                app_state: None,
+                files_manifest: HashMap::new(),
+                question_svg: "<svg><text>(A)</text></svg>".into(),
+                solution_svg: Some("<svg><text>A: O2</text></svg>".into()),
+            })),
+            solution_diagram: None,
+        };
+        let set = export_questions_to_quml("d1", "Diagrams", Some("CBSE"), Some(10), Some("CHEM"), &[("q1".into(), q)]);
+        let raw = serde_json::to_string(&set).expect("serialize");
+        let imported = import_questions_from_quml(&raw).expect("import");
+        assert!(imported.errors.is_empty());
+        let out = &imported.valid_questions[0];
+        match out.diagram.as_ref() {
+            Some(QuestionDiagram::Excalidraw(ex)) => {
+                assert_eq!(ex.subject, "chemistry");
+                assert_eq!(ex.scene_elements.len(), 1);
+                assert!(ex.question_svg.contains("(A)"));
+                assert!(ex.solution_svg.as_deref().unwrap_or("").contains("A: O2"));
+            }
+            _ => panic!("expected excalidraw diagram preserved across QuML round-trip"),
+        }
     }
 }

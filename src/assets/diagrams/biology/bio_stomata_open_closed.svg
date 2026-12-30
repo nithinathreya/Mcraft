@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Open Stomatal Apparatus">
+  <g stroke="#1e293b" stroke-width="2" fill="none">
+    <rect x="65" y="26" width="230" height="168" rx="40" fill="#f0fdf4" stroke="#15803d"/>
+    <path d="M105,110 C105,58 175,46 178,110 C175,174 105,162 105,110 Z" fill="#86efac" stroke="#166534"/>
+    <path d="M255,110 C255,58 185,46 182,110 C185,174 255,162 255,110 Z" fill="#86efac" stroke="#166534"/>
+    <ellipse cx="180" cy="110" rx="16" ry="44" fill="#ffffff" stroke="#14532d" stroke-width="2.2"/>
+    <circle cx="142" cy="84" r="6" fill="#15803d"/>
+    <circle cx="146" cy="134" r="6" fill="#15803d"/>
+    <circle cx="130" cy="110" r="6" fill="#15803d"/>
+    <circle cx="218" cy="84" r="6" fill="#15803d"/>
+    <circle cx="214" cy="134" r="6" fill="#15803d"/>
+    <circle cx="230" cy="110" r="6" fill="#15803d"/>
+  </g>
+</svg>

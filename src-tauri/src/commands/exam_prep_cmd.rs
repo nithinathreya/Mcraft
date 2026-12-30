@@ -485,6 +485,8 @@ pub(crate) async fn one_click_generate_exam_paper_lan_core(state: &AppState, req
                     numerical_answer,
                     numerical_tolerance: numerical_answer.map(|_| 0.01),
                     matching_pairs: vec![],
+                    diagram: None,
+                    solution_diagram: None,
                 };
                 if !qp.answer_key.trim().is_empty() && !qp.options.is_empty() {
                     qp.correct_option_indices = qp.effective_correct_indices();
@@ -827,6 +829,8 @@ pub(crate) fn send_exam_paper_to_test_maker_lan_core(
                     numerical_answer,
                     numerical_tolerance: numerical_answer.map(|_| 0.01),
                     matching_pairs: Vec::new(),
+                    diagram: None,
+                    solution_diagram: None,
                 };
                 if !qp.answer_key.trim().is_empty() && !qp.options.is_empty() {
                     qp.correct_option_indices = qp.effective_correct_indices();

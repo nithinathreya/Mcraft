@@ -373,6 +373,8 @@ fn test_delete_test_exam_and_question_cascades_in_db() {
                 numerical_answer: None,
                 numerical_tolerance: None,
                 matching_pairs: vec![],
+                diagram: None,
+                solution_diagram: None,
             },
         )
         .expect("insert q");

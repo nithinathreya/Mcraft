@@ -1,4 +1,4 @@
-use crate::domain::test_exam::{QuestionPayload, QuizRuntimeConfig};
+use crate::domain::test_exam::{QuestionDiagram, QuestionPayload, QuizRuntimeConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -29,6 +29,10 @@ pub struct QuizSessionQuestion {
     pub secondary_stem: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub diagram: Option<QuestionDiagram>,
+    #[serde(default)]
+    pub solution_diagram: Option<QuestionDiagram>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -192,6 +196,8 @@ pub fn build_quiz_session(
             numerical_tolerance: q.numerical_tolerance,
             secondary_stem: q.secondary_stem.clone(),
             tags: q.tags.clone(),
+            diagram: q.diagram.clone(),
+            solution_diagram: q.solution_diagram.clone(),
         });
     }
 
@@ -426,6 +432,8 @@ mod tests {
                 numerical_answer: None,
                 numerical_tolerance: None,
                 matching_pairs: vec![],
+                diagram: None,
+                solution_diagram: None,
             },
         )
     }

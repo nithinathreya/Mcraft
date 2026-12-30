@@ -265,6 +265,8 @@ fn finalize_draft(
         numerical_answer: None,
         numerical_tolerance: None,
         matching_pairs: Vec::new(),
+        diagram: None,
+        solution_diagram: None,
     })
 }
 
@@ -525,10 +527,35 @@ pub fn parse_refloow_json_questions(
             numerical_answer: None,
             numerical_tolerance: None,
             matching_pairs: Vec::new(),
+            diagram: None,
+            solution_diagram: None,
         });
     }
 
     Ok(BulkParseResult { parsed, warnings })
+}
+
+/// Normalizes a question stem (Unicode NFC, lowercase, stripped punctuation/whitespace)
+/// while preserving KaTeX tokens and Indic characters for SHA-256 deduplication.
+pub fn normalize_stem_for_dedup(stem: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let nfc: String = stem.nfc().collect();
+    let mut out = String::with_capacity(nfc.len());
+    let mut prev_space = false;
+    for ch in nfc.chars() {
+        if ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else if ch.is_alphanumeric() || ch == '$' || ch == '\\' || (ch as u32) >= 0x0900 {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+            prev_space = false;
+        }
+    }
+    out.trim().to_string()
 }
 
 /// Emits a Refloow-compatible JSON array from MCraft questions.
