@@ -2136,6 +2136,34 @@ pub fn sanitize_excalidraw_diagram_svgs(
     ))
 }
 
+#[tauri::command]
+pub async fn hf_list_dataset_splits(
+    dataset: String,
+    hf_token: Option<String>,
+) -> Result<crate::engines::huggingface_datasets::HfDatasetSplitsResult, AppError> {
+    crate::engines::huggingface_datasets::list_hf_dataset_splits(&dataset, hf_token.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn hf_fetch_and_import_dataset(
+    state: State<'_, AppState>,
+    request: crate::engines::huggingface_datasets::HfDatasetImportRequest,
+) -> Result<crate::engines::huggingface_datasets::HfDatasetImportResult, AppError> {
+    let (jsonl, rows_fetched, num_rows_total, features, endpoint_used) =
+        crate::engines::huggingface_datasets::fetch_hf_rows_as_jsonl(&request).await?;
+    state.with_pool(|pool| {
+        crate::engines::huggingface_datasets::import_hf_jsonl_into_pool(
+            pool,
+            &request,
+            &jsonl,
+            rows_fetched,
+            num_rows_total,
+            features,
+            endpoint_used,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

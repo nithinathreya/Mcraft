@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Excalidraw,
+  Sidebar,
   exportToSvg,
   restoreElements,
   restoreLibraryItems,
@@ -13,12 +14,14 @@ import {
   FlaskConical,
   Layers,
   Leaf,
+  Microscope,
   Printer,
   Save,
   Shapes,
   Tag,
   Triangle,
 } from "lucide-react";
+import { BioiconsSidebarPanel } from "@/components/common/BioiconsSidebarPanel";
 import { ResponsiveModal } from "@/components/common/ResponsiveModal";
 import { tauriApi } from "@/lib/tauriApi";
 import type {
@@ -28,6 +31,10 @@ import type {
   MindMapPayload,
   QuestionDiagram,
 } from "@/lib/types";
+import {
+  hydrateBioiconFilesForElements,
+  insertBioiconIntoCanvas,
+} from "@/modules/mindmap/bioiconsExcalidraw";
 import {
   getStemLibraryBySubject,
   type StemLibrarySubject,
@@ -235,7 +242,11 @@ export const DiagramEditorModal: React.FC<DiagramEditorModalProps> = ({
       hydratedRef.current = true;
       applySubjectLibrary(excalidrawApi, libraryTab);
     }
-  }, [open, excalidrawApi, libraryTab, applySubjectLibrary]);
+    void hydrateBioiconFilesForElements(
+      excalidrawApi as unknown as Parameters<typeof hydrateBioiconFilesForElements>[0],
+      initialElements as Record<string, unknown>[]
+    );
+  }, [open, excalidrawApi, libraryTab, applySubjectLibrary, initialElements]);
 
   const handleSwitchLibrary = (tab: StemLibrarySubject) => {
     setLibraryTab(tab);
@@ -554,6 +565,15 @@ export const DiagramEditorModal: React.FC<DiagramEditorModalProps> = ({
               )}
             </div>
 
+            <button
+              type="button"
+              onClick={() => excalidrawApi?.toggleSidebar({ name: "mcraft-bioicons" })}
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 font-medium hover:bg-[var(--bg-hover)]"
+              title="Open Bioicons Science Library"
+            >
+              <Microscope className="h-3 w-3 text-[var(--accent-primary)]" /> Bioicons
+            </button>
+
             {mindMaps.length > 0 && (
               <div className="relative">
                 <button
@@ -633,7 +653,26 @@ export const DiagramEditorModal: React.FC<DiagramEditorModalProps> = ({
                   saveToActiveFile: false,
                 },
               }}
-            />
+            >
+              <Sidebar name="mcraft-bioicons">
+                <Sidebar.Header>
+                  <span className="text-xs font-semibold">Bioicons Science Library</span>
+                </Sidebar.Header>
+                <BioiconsSidebarPanel
+                  allowLockedUnderlay={true}
+                  defaultCategory={subject === "chemistry" ? "Chemistry" : undefined}
+                  onInsertIcon={(icon, options) => {
+                    if (excalidrawApi) {
+                      return insertBioiconIntoCanvas(
+                        excalidrawApi as unknown as Parameters<typeof insertBioiconIntoCanvas>[0],
+                        icon,
+                        { locked: options.locked }
+                      );
+                    }
+                  }}
+                />
+              </Sidebar>
+            </Excalidraw>
           </div>
           {previewMode !== "edit" && (
             <div className="flex h-full w-full flex-col items-center justify-center bg-white p-6">

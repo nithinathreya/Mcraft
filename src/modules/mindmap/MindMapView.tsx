@@ -20,15 +20,21 @@ import {
   Workflow,
   Presentation,
   BookOpen,
+  Microscope,
   Printer,
   ChevronDown,
   Check,
 } from "lucide-react";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
+import { BioiconsSidebarPanel } from "@/components/common/BioiconsSidebarPanel";
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import type { JsonDocument, MindMapPayload, StudyPlanPayload } from "@/lib/types";
 import { useAppStore } from "@/store/appStore";
+import {
+  hydrateBioiconFilesForElements,
+  insertBioiconIntoCanvas,
+} from "./bioiconsExcalidraw";
 import {
   loadOrSeedCurriculumLibrary,
   MINDMAP_LIBRARY_SETTING_KEY,
@@ -403,6 +409,14 @@ export const MindMapView: React.FC = () => {
   useEffect(() => {
     persistCurrentMapRef.current = () => persistCurrentMap();
   }, [persistCurrentMap]);
+
+  useEffect(() => {
+    if (!canvasApi || !hydratedDocId || hydratedElements.length === 0) return;
+    void hydrateBioiconFilesForElements(
+      canvasApi as unknown as Parameters<typeof hydrateBioiconFilesForElements>[0],
+      hydratedElements as Record<string, unknown>[]
+    );
+  }, [canvasApi, hydratedDocId, hydratedElements]);
 
   const scheduleDebouncedSave = useCallback(
     (elements: readonly unknown[], appState: Record<string, unknown>, files: BinaryFilesMap) => {
@@ -823,6 +837,16 @@ export const MindMapView: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => canvasApi?.toggleSidebar({ name: "mcraft-bioicons" })}
+              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              title="Bioicons Science Library"
+            >
+              <Microscope className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              <span className="hidden xl:inline">Bioicons</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleStartPresentation}
               className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               title="Present Frames"
@@ -894,6 +918,18 @@ export const MindMapView: React.FC = () => {
                 >
                   <BookOpen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
                   Curriculum Links
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    canvasApi?.toggleSidebar({ name: "mcraft-bioicons" });
+                    setToolsMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Microscope className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                  Bioicons
                 </button>
                 <button
                   type="button"
@@ -1052,6 +1088,23 @@ export const MindMapView: React.FC = () => {
                 activeDoc={activeDoc}
                 onInsertCard={handleInsertCurriculumCard}
                 onUpdateLinks={(patch) => persistCurrentMap(patch)}
+              />
+            </Sidebar>
+
+            <Sidebar name="mcraft-bioicons">
+              <Sidebar.Header>
+                <span className="text-xs font-semibold">Bioicons Science Library</span>
+              </Sidebar.Header>
+              <BioiconsSidebarPanel
+                onInsertIcon={(icon) => {
+                  if (canvasApi) {
+                    return insertBioiconIntoCanvas(
+                      canvasApi as unknown as Parameters<typeof insertBioiconIntoCanvas>[0],
+                      icon,
+                      { locked: false }
+                    );
+                  }
+                }}
               />
             </Sidebar>
           </Excalidraw>

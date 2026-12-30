@@ -1,8 +1,24 @@
 import React, { useRef, useState } from "react";
-import { X, Upload, AlertTriangle, CheckCircle2, FileCode2, FileText, FolderOpen, ExternalLink, Database } from "lucide-react";
+import { X, Upload, AlertTriangle, CheckCircle2, FileCode2, FileText, FolderOpen, ExternalLink, Database, CloudDownload, Loader2 } from "lucide-react";
 import { MathText } from "@/components/pdf/MathText";
 import { openExternalUrl, tauriApi } from "@/lib/tauriApi";
-import type { BulkImportDefaults, BulkParseResult, JsonDocument, NcertQaImportSummary, QuestionPayload } from "@/lib/types";
+import type {
+  BulkImportDefaults,
+  BulkParseResult,
+  HfDatasetImportResult,
+  HfDatasetSplit,
+  JsonDocument,
+  NcertQaImportSummary,
+  QuestionPayload,
+} from "@/lib/types";
+
+const HF_PRESET_DATASETS: Array<{ id: string; label: string; defaultSubject: string; defaultGrade: number }> = [
+  { id: "KadamParth/Ncert_dataset", label: "KadamParth/Ncert_dataset", defaultSubject: "SCI", defaultGrade: 10 },
+  { id: "FoundryAILabs/k12-indian-curriculum-4.9m", label: "FoundryAILabs k12-4.9m", defaultSubject: "SCI", defaultGrade: 10 },
+  { id: "KadamParth/NCERT_Chemistry_11th", label: "NCERT Chemistry 11th", defaultSubject: "CHEM", defaultGrade: 11 },
+  { id: "KadamParth/NCERT_Chemistry_12th", label: "NCERT Chemistry 12th", defaultSubject: "CHEM", defaultGrade: 12 },
+  { id: "KadamParth/NCERT_Biology_12th", label: "NCERT Biology 12th", defaultSubject: "BIO", defaultGrade: 12 },
+];
 
 interface BulkQuestionImportModalProps {
   open: boolean;
@@ -39,6 +55,18 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
 }) => {
   const [mode, setMode] = useState<"text" | "json" | "quml" | "ncert">("text");
   const [ncertSummary, setNcertSummary] = useState<NcertQaImportSummary | null>(null);
+  const [hfDataset, setHfDataset] = useState("KadamParth/Ncert_dataset");
+  const [hfSplits, setHfSplits] = useState<HfDatasetSplit[]>([]);
+  const [hfSelectedSplitIdx, setHfSelectedSplitIdx] = useState(0);
+  const [hfTotalRows, setHfTotalRows] = useState<number | null>(null);
+  const [hfOffset, setHfOffset] = useState(0);
+  const [hfLimit, setHfLimit] = useState(100);
+  const [hfQuery, setHfQuery] = useState("");
+  const [hfToken, setHfToken] = useState("");
+  const [hfLoadingSplits, setHfLoadingSplits] = useState(false);
+  const [hfFetching, setHfFetching] = useState(false);
+  const [hfResult, setHfResult] = useState<HfDatasetImportResult | null>(null);
+  const [hfNote, setHfNote] = useState<string | null>(null);
   const [rawInput, setRawInput] = useState("");
   const [defaults, setDefaults] = useState<BulkImportDefaults>({
     grade_level: 10,
@@ -130,6 +158,63 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
       setPreview(null);
     } finally {
       setParsing(false);
+    }
+  };
+
+  const handleLoadHfSplits = async (repoOverride?: string) => {
+    const target = (repoOverride ?? hfDataset).trim();
+    if (!target) return;
+    setError(null);
+    setHfNote(null);
+    setHfResult(null);
+    setHfLoadingSplits(true);
+    try {
+      const res = await tauriApi.hfListDatasetSplits(target, hfToken || null);
+      setHfDataset(res.dataset);
+      setHfSplits(res.splits);
+      setHfSelectedSplitIdx(0);
+      setHfTotalRows(res.total_rows ?? null);
+      setHfNote(res.note ?? (res.splits.length > 0 ? `Found ${res.splits.length} split(s) via datasets-server.huggingface.co/splits.` : null));
+    } catch (err) {
+      setHfSplits([]);
+      setHfTotalRows(null);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHfLoadingSplits(false);
+    }
+  };
+
+  const handleFetchFromHf = async (dryRun: boolean) => {
+    const chosen = hfSplits[hfSelectedSplitIdx];
+    if (!chosen) {
+      setError("Click 'Load Splits' first to select a dataset config and split.");
+      return;
+    }
+    setError(null);
+    setHfFetching(true);
+    try {
+      const res = await tauriApi.hfFetchAndImportDataset({
+        dataset: hfDataset,
+        config: chosen.config,
+        split: chosen.split,
+        offset: Math.max(0, hfOffset),
+        limit: Math.min(500, Math.max(1, hfLimit)),
+        query: hfQuery.trim() || null,
+        default_grade: defaults.grade_level ?? 10,
+        default_subject: defaults.subject_code ?? "SCI",
+        dry_run: dryRun,
+        hf_token: hfToken.trim() || null,
+      });
+      setHfResult(res);
+      setNcertSummary(res.summary);
+      if (!dryRun && res.summary.imported_count > 0) {
+        const refreshed = await tauriApi.listQuestions();
+        onImported(refreshed);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHfFetching(false);
     }
   };
 
@@ -274,35 +359,221 @@ export const BulkQuestionImportModal: React.FC<BulkQuestionImportModalProps> = (
             </div>
 
             {mode === "ncert" && (
-              <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[11px]">
-                <div className="font-semibold text-[var(--text-primary)]">
-                  Curated Open-Source NCERT Datasets (on-demand download &amp; import):
+              <div className="space-y-2.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                    <CloudDownload className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                    Direct Fetch from Hugging Face (Dataset Viewer REST API)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openExternalUrl("https://huggingface.co/docs/dataset-viewer/index")}
+                    className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                  >
+                    Official Docs <ExternalLink className="h-2.5 w-2.5" />
+                  </button>
                 </div>
+
                 <div className="flex flex-wrap gap-1.5">
-                  {[
-                    ["KadamParth/Ncert_dataset", "https://huggingface.co/datasets/KadamParth/Ncert_dataset"],
-                    ["FoundryAILabs k12-4.9m", "https://huggingface.co/datasets/FoundryAILabs/k12-indian-curriculum-4.9m"],
-                    ["neural-arun/neet-bot", "https://github.com/neural-arun/neet-bot"],
-                    ["srigalibe/NCERT Maths", "https://github.com/srigalibe/NCERT_India_Grade_Mathematics"],
-                    ["Bioicons (MIT/CC0 SVG)", "https://github.com/duerrsimon/bioicons"],
-                  ].map(([label, url]) => (
+                  {HF_PRESET_DATASETS.map((p) => (
                     <button
-                      key={url}
+                      key={p.id}
                       type="button"
-                      onClick={() => openExternalUrl(url)}
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                      onClick={() => {
+                        setHfDataset(p.id);
+                        setDefaults((d) => ({
+                          ...d,
+                          subject_code: p.defaultSubject,
+                          grade_level: p.defaultGrade,
+                        }));
+                        void handleLoadHfSplits(p.id);
+                      }}
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                        hfDataset === p.id
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
+                          : "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]"
+                      }`}
                     >
-                      {label} <ExternalLink className="h-2.5 w-2.5" />
+                      {p.label}
                     </button>
                   ))}
                 </div>
-                {ncertSummary && (
-                  <div className="rounded border border-emerald-600/30 bg-emerald-500/10 p-2 text-emerald-900 dark:text-emerald-200">
-                    <strong>Dry-Run ({ncertSummary.format_detected.toUpperCase()}):</strong>{" "}
-                    {ncertSummary.imported_count} new • {ncertSummary.skipped_duplicates} duplicate(s) skipped •{" "}
-                    {ncertSummary.diagrams_validated} diagram(s) validated • {ncertSummary.invalid_count} invalid.
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    value={hfDataset}
+                    onChange={(e) => setHfDataset(e.target.value)}
+                    placeholder="owner/dataset (e.g., KadamParth/Ncert_dataset)"
+                    aria-label="Hugging Face dataset ID"
+                    className="h-8 min-w-[190px] flex-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadHfSplits()}
+                    disabled={hfLoadingSplits || !hfDataset.trim()}
+                    className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/40 bg-[var(--accent-subtle)] px-2.5 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-white disabled:opacity-50"
+                  >
+                    {hfLoadingSplits && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Load Splits
+                  </button>
+                </div>
+
+                {hfSplits.length > 0 && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="space-y-0.5 sm:col-span-3">
+                      <span className="text-[10px] text-[var(--text-muted)]">
+                        Config / Split {hfTotalRows != null ? `(${hfTotalRows.toLocaleString()} total rows)` : ""}
+                      </span>
+                      <select
+                        value={hfSelectedSplitIdx}
+                        onChange={(e) => setHfSelectedSplitIdx(Number(e.target.value))}
+                        className="h-8 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11px]"
+                      >
+                        {hfSplits.map((s, idx) => (
+                          <option key={`${s.config}:${s.split}`} value={idx}>
+                            {s.config} / {s.split}
+                            {s.num_rows != null ? ` (${s.num_rows.toLocaleString()} rows)` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-[var(--text-muted)]">Offset</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={hfOffset}
+                        onChange={(e) => setHfOffset(Math.max(0, Number(e.target.value) || 0))}
+                        className="h-7 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11px]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-[var(--text-muted)]">Batch (1–500)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={hfLimit}
+                        onChange={(e) => setHfLimit(Math.min(500, Math.max(1, Number(e.target.value) || 100)))}
+                        className="h-7 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11px]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-[var(--text-muted)]">Search Filter (opt.)</span>
+                      <input
+                        value={hfQuery}
+                        onChange={(e) => setHfQuery(e.target.value)}
+                        placeholder="e.g., Ohm's law"
+                        className="h-7 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11px]"
+                      />
+                    </label>
                   </div>
                 )}
+
+                <label className="block space-y-0.5">
+                  <span className="text-[10px] text-[var(--text-muted)]">
+                    HF Access Token (optional, in-memory only for gated/private datasets)
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={hfToken}
+                    onChange={(e) => setHfToken(e.target.value)}
+                    placeholder="hf_... (never stored on disk)"
+                    className="h-7 w-full rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 font-mono text-[11px]"
+                  />
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={hfFetching || hfSplits.length === 0}
+                    onClick={() => void handleFetchFromHf(true)}
+                    className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-[11px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  >
+                    {hfFetching && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Preview from HF (Dry Run)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={hfFetching || hfSplits.length === 0}
+                    onClick={() => void handleFetchFromHf(false)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--accent-primary)] px-3 text-[11px] font-semibold text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
+                  >
+                    <CloudDownload className="h-3.5 w-3.5" />
+                    Fetch &amp; Import to Bank
+                  </button>
+                </div>
+
+                {hfNote && (
+                  <p className="text-[10px] text-[var(--text-muted)]">{hfNote}</p>
+                )}
+
+                {hfResult && (
+                  <div className="space-y-1 rounded border border-emerald-600/30 bg-emerald-500/10 p-2 text-emerald-900 dark:text-emerald-200">
+                    <div>
+                      <strong>
+                        {hfResult.summary.dry_run ? "HF Dry-Run" : "HF Imported"} ({hfResult.rows_fetched} fetched):
+                      </strong>{" "}
+                      {hfResult.summary.imported_count} new • {hfResult.summary.skipped_duplicates} duplicate(s) skipped •{" "}
+                      {hfResult.summary.invalid_count} invalid.
+                    </div>
+                    {hfResult.features.length > 0 && (
+                      <div className="text-[10px] opacity-80">
+                        Columns: {hfResult.features.join(", ")}
+                      </div>
+                    )}
+                    {hfResult.summary.warnings.length > 0 && (
+                      <div className="rounded border border-amber-500/40 bg-amber-500/10 p-1.5 text-[10px] text-amber-900 dark:text-amber-200">
+                        {hfResult.summary.warnings.slice(0, 3).join(" • ")}
+                      </div>
+                    )}
+                    {hfResult.summary.sample_stems.length > 0 && (
+                      <ul className="list-disc space-y-0.5 pl-4 text-[10px]">
+                        {hfResult.summary.sample_stems.slice(0, 3).map((st, i) => (
+                          <li key={i} className="truncate">{st}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {ncertSummary && !hfResult && (
+                  <div className="space-y-1 rounded border border-emerald-600/30 bg-emerald-500/10 p-2 text-emerald-900 dark:text-emerald-200">
+                    <div>
+                      <strong>Dry-Run ({ncertSummary.format_detected.toUpperCase()}):</strong>{" "}
+                      {ncertSummary.imported_count} new • {ncertSummary.skipped_duplicates} duplicate(s) skipped •{" "}
+                      {ncertSummary.diagrams_validated} diagram(s) validated • {ncertSummary.invalid_count} invalid.
+                    </div>
+                    {ncertSummary.warnings.length > 0 && (
+                      <div className="text-[10px] text-amber-800 dark:text-amber-200">
+                        {ncertSummary.warnings.slice(0, 3).join(" • ")}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="border-t border-[var(--border-subtle)] pt-2">
+                  <div className="mb-1 text-[10px] font-medium text-[var(--text-muted)]">
+                    Or browse external GitHub / SVG sources:
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      ["neural-arun/neet-bot", "https://github.com/neural-arun/neet-bot"],
+                      ["srigalibe/NCERT Maths", "https://github.com/srigalibe/NCERT_India_Grade_Mathematics"],
+                      ["Bioicons (MIT/CC0 SVG)", "https://github.com/duerrsimon/bioicons"],
+                    ].map(([label, url]) => (
+                      <button
+                        key={url}
+                        type="button"
+                        onClick={() => openExternalUrl(url)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)] hover:underline"
+                      >
+                        {label} <ExternalLink className="h-2.5 w-2.5" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 

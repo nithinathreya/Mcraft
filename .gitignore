@@ -52,3 +52,6 @@ vendor/wordcraft/
 vendor/deckcraft/
 vendor/npm-pdfreader/
 
+# Synced Bioicons SVG assets (re-populate with `npm run sync:bioicons`)
+public/bioicons/svgs/
+

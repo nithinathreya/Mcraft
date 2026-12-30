@@ -557,6 +557,35 @@ export interface McraftExcalidrawCustomData {
   mcraftRole?: "answer_only" | "callout_label" | "locked_underlay";
   pin?: string;
   label_i18n?: Record<string, string>;
+  bioiconId?: string;
+  bioiconName?: string;
+  bioiconCategory?: string;
+  bioiconAuthor?: string;
+  bioiconLicense?: string;
+  bioiconPath?: string;
+}
+
+export interface BioiconEntry {
+  id: string;
+  name: string;
+  category: string;
+  categoryLabel: string;
+  license: string;
+  author: string;
+  authorUrl?: string;
+  path: string;
+  aspectRatio: number;
+  tags: string[];
+}
+
+export interface BioiconsManifest {
+  version: 1;
+  sourceRepo: "https://github.com/duerrsimon/bioicons";
+  syncedAt: string;
+  totalIcons: number;
+  categories: Array<{ id: string; label: string; count: number }>;
+  licenses: Array<{ id: string; count: number }>;
+  icons: BioiconEntry[];
 }
 
 export interface ExcalidrawDiagramSpec {
@@ -659,6 +688,45 @@ export interface NcertQaCoverageRow {
   math_diagrams: number;
   chemistry_diagrams: number;
   biology_diagrams: number;
+}
+
+export interface HfDatasetSplit {
+  config: string;
+  split: string;
+  num_rows?: number | null;
+}
+
+export interface HfDatasetSplitsResult {
+  dataset: string;
+  splits: HfDatasetSplit[];
+  total_rows?: number | null;
+  note?: string | null;
+}
+
+export interface HfDatasetImportRequest {
+  dataset: string;
+  config: string;
+  split: string;
+  offset: number;
+  limit: number;
+  query?: string | null;
+  default_grade: number;
+  default_subject: string;
+  dry_run: boolean;
+  hf_token?: string | null;
+}
+
+export interface HfDatasetImportResult {
+  dataset: string;
+  config: string;
+  split: string;
+  offset: number;
+  requested_limit: number;
+  rows_fetched: number;
+  num_rows_total?: number | null;
+  features: string[];
+  endpoint_used: string;
+  summary: NcertQaImportSummary;
 }
 
 export interface QuestionPayload {

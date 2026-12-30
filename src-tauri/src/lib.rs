@@ -185,6 +185,8 @@ pub fn run() {
             commands::mindmap_ncert_news_cmd::list_ncert_qa_coverage,
             commands::mindmap_ncert_news_cmd::render_question_diagram_svg,
             commands::mindmap_ncert_news_cmd::sanitize_excalidraw_diagram_svgs,
+            commands::mindmap_ncert_news_cmd::hf_list_dataset_splits,
+            commands::mindmap_ncert_news_cmd::hf_fetch_and_import_dataset,
             commands::mindmap_ncert_news_cmd::attach_local_ncert_pdf,
             commands::mindmap_ncert_news_cmd::download_ncert_chapter_pdf,
             commands::mindmap_ncert_news_cmd::read_ncert_pdf_bytes,

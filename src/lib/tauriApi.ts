@@ -3277,6 +3277,69 @@ export const tauriApi = {
       solutionSvg: solutionSvg ?? null,
     });
   },
+  hfListDatasetSplits: async (
+    dataset: string,
+    hfToken?: string | null
+  ): Promise<import("./types").HfDatasetSplitsResult> => {
+    if (!shouldUseRemoteOrTauri()) {
+      const cleaned = dataset
+        .trim()
+        .replace(/^https?:\/\/huggingface\.co\/datasets\//, "")
+        .replace(/\/+$/, "");
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(cleaned)) {
+        throw new Error("Enter a valid Hugging Face dataset ID in owner/dataset format.");
+      }
+      const res = await fetch(
+        `https://datasets-server.huggingface.co/splits?dataset=${encodeURIComponent(cleaned)}`,
+        hfToken?.trim() ? { headers: { Authorization: `Bearer ${hfToken.trim()}` } } : undefined
+      );
+      if (!res.ok) {
+        throw new Error(`Hugging Face /splits failed (HTTP ${res.status}).`);
+      }
+      const data = (await res.json()) as { splits?: { config: string; split: string }[] };
+      return {
+        dataset: cleaned,
+        splits: (data.splits ?? []).map((s) => ({ config: s.config, split: s.split })),
+        total_rows: null,
+        note: "Browser preview: fetching metadata live from datasets-server.huggingface.co.",
+      };
+    }
+    return callIpc("hf_list_dataset_splits", {
+      dataset,
+      hfToken: hfToken?.trim() || null,
+    });
+  },
+  hfFetchAndImportDataset: async (
+    request: import("./types").HfDatasetImportRequest
+  ): Promise<import("./types").HfDatasetImportResult> => {
+    if (!shouldUseRemoteOrTauri()) {
+      return {
+        dataset: request.dataset,
+        config: request.config,
+        split: request.split,
+        offset: request.offset,
+        requested_limit: request.limit,
+        rows_fetched: 0,
+        num_rows_total: null,
+        features: [],
+        endpoint_used: "https://datasets-server.huggingface.co/rows",
+        summary: {
+          format_detected: "hf_jsonl",
+          dry_run: request.dry_run,
+          total_seen: 0,
+          imported_count: 0,
+          skipped_duplicates: 0,
+          diagrams_validated: 0,
+          invalid_count: 0,
+          warnings: [
+            "Browser preview mode: run desktop MCraft to download and persist Hugging Face rows directly into encrypted SQLCipher.",
+          ],
+          sample_stems: [],
+        },
+      };
+    }
+    return callIpc("hf_fetch_and_import_dataset", { request });
+  },
 
   ensureSchoolSigningKey: async (): Promise<import("./types").IssuerKeySummary> =>
     callIpc("ensure_school_signing_key"),

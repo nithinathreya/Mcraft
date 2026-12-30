@@ -252,41 +252,142 @@ fn row_to_payload(item: CanonicalQaItem, edition_tag: Option<&str>) -> Option<(Q
     Some((final_q, has_diagram))
 }
 
+fn pick_ci_str(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<String> {
+    for k in keys {
+        if let Some(val) = obj.get(*k) {
+            if let Some(s) = val.as_str() {
+                let t = s.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+        }
+        let lower = k.to_ascii_lowercase();
+        for (ok, ov) in obj {
+            if ok.to_ascii_lowercase() == lower {
+                if let Some(s) = ov.as_str() {
+                    let t = s.trim();
+                    if !t.is_empty() {
+                        return Some(t.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn detect_indic_lang(text: &str) -> &'static str {
+    for ch in text.chars() {
+        let c = ch as u32;
+        match c {
+            0x0900..=0x097F => return "hi",
+            0x0980..=0x09FF => return "bn",
+            0x0A00..=0x0A7F => return "pa",
+            0x0A80..=0x0AFF => return "gu",
+            0x0B00..=0x0B7F => return "or",
+            0x0B80..=0x0BFF => return "ta",
+            0x0C00..=0x0C7F => return "te",
+            0x0C80..=0x0CFF => return "kn",
+            0x0D00..=0x0D7F => return "ml",
+            0x0600..=0x06FF => return "ur",
+            _ => {}
+        }
+    }
+    "en"
+}
+
+fn parse_inst_text(raw: &str) -> Option<(String, String)> {
+    let start = raw.find("[INST]")?;
+    let end = raw[start..].find("[/INST]")?;
+    let q = raw[start + 6..start + end].trim().to_string();
+    let rest = raw[start + end + 7..]
+        .replace("</s>", "")
+        .replace("<s>", "")
+        .trim()
+        .to_string();
+    if q.is_empty() {
+        None
+    } else {
+        Some((q, rest))
+    }
+}
+
 fn parse_flexible_json_value(val: serde_json::Value) -> Option<CanonicalQaItem> {
     if let Ok(item) = serde_json::from_value::<CanonicalQaItem>(val.clone()) {
         if !item.stem.trim().is_empty() {
             return Some(item);
         }
     }
-    // Generic fallback for HuggingFace/Kaggle/neet-bot schemas
     let obj = val.as_object()?;
-    let stem = ["stem", "question", "prompt", "instruction", "query"]
+    let (mut stem, mut answer_key) = (
+        pick_ci_str(
+            obj,
+            &["stem", "question", "prompt", "instruction", "query", "problem", "input"],
+        )
+        .unwrap_or_default(),
+        pick_ci_str(
+            obj,
+            &["answer_key", "answer", "response", "output", "correct_answer", "solution", "gold"],
+        )
+        .unwrap_or_default(),
+    );
+
+    // Support `text: "<s>[INST] ... [/INST] ... </s>"` (e.g., FoundryAILabs / Llama format)
+    if stem.is_empty() {
+        if let Some(txt) = pick_ci_str(obj, &["text"]) {
+            if let Some((q, a)) = parse_inst_text(&txt) {
+                stem = q;
+                if answer_key.is_empty() {
+                    answer_key = a;
+                }
+            }
+        }
+    }
+    // Support `messages` / `conversations` arrays
+    if stem.is_empty() {
+        if let Some(arr) = obj.get("messages").or_else(|| obj.get("conversations")).and_then(|v| v.as_array()) {
+            for m in arr {
+                let role = m.get("role").or_else(|| m.get("from")).and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+                let content = m.get("content").or_else(|| m.get("value")).and_then(|v| v.as_str()).unwrap_or("").trim();
+                if content.is_empty() { continue; }
+                if stem.is_empty() && (role == "user" || role == "human") {
+                    stem = content.to_string();
+                } else if answer_key.is_empty() && (role == "assistant" || role == "gpt" || role == "bot") {
+                    answer_key = content.to_string();
+                }
+            }
+        }
+    }
+
+    if stem.trim().is_empty() {
+        return None;
+    }
+
+    let explanation = pick_ci_str(obj, &["explanation", "rationale", "reasoning"]);
+    let subject_code = pick_ci_str(obj, &["subject_code", "subject", "topic"])
+        .unwrap_or_else(|| "SCI".to_string());
+    let grade_level = ["grade_level", "grade", "class"]
         .iter()
-        .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
-        .map(str::to_string)?;
-    let answer_key = ["answer_key", "answer", "response", "correct_answer", "solution"]
-        .iter()
-        .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
-        .unwrap_or("")
-        .to_string();
-    let explanation = obj
-        .get("explanation")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let subject_code = obj
-        .get("subject_code")
-        .or_else(|| obj.get("subject"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("SCI")
-        .to_string();
-    let grade_level = obj
-        .get("grade_level")
-        .or_else(|| obj.get("class"))
-        .or_else(|| obj.get("grade"))
-        .and_then(|v| v.as_i64())
+        .find_map(|k| {
+            obj.get(*k).or_else(|| {
+                let lower = k.to_ascii_lowercase();
+                obj.iter().find(|(ok, _)| ok.to_ascii_lowercase() == lower).map(|(_, v)| v)
+            })
+        })
+        .and_then(|v| {
+            v.as_i64().or_else(|| {
+                v.as_str().and_then(|s| {
+                    let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+                    digits.parse::<i64>().ok()
+                })
+            })
+        })
+        .filter(|g| (1..=12).contains(g))
         .unwrap_or(10) as i32;
     let options = obj
         .get("options")
+        .or_else(|| obj.get("Options"))
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
@@ -294,25 +395,16 @@ fn parse_flexible_json_value(val: serde_json::Value) -> Option<CanonicalQaItem> 
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let difficulty = obj
-        .get("difficulty")
-        .and_then(|v| v.as_str())
-        .unwrap_or("medium")
-        .to_string();
-    let language_code = obj
-        .get("language_code")
-        .or_else(|| obj.get("language"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("en")
-        .to_string();
+    let difficulty = pick_ci_str(obj, &["difficulty", "level"])
+        .map(|d| d.to_ascii_lowercase())
+        .filter(|d| matches!(d.as_str(), "easy" | "medium" | "hard"))
+        .unwrap_or_else(|| "medium".to_string());
+    let language_code = pick_ci_str(obj, &["language_code", "language", "lang"])
+        .unwrap_or_else(|| detect_indic_lang(&stem).to_string());
     Some(CanonicalQaItem {
         grade_level,
         subject_code,
-        ncert_chapter_id: obj
-            .get("chapter_id")
-            .or_else(|| obj.get("ncert_chapter_id"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string),
+        ncert_chapter_id: pick_ci_str(obj, &["ncert_chapter_id", "chapter_id", "chapter", "topic"]),
         question_type: if options.len() >= 2 {
             "mcq_single".into()
         } else {
@@ -374,8 +466,12 @@ pub fn import_ncert_qa_from_str(
 
     match detected.as_str() {
         "json" => {
-            if let Ok(env) = serde_json::from_str::<CanonicalEnvelope>(trimmed) {
-                if !env.items.is_empty() {
+            let val: serde_json::Value = serde_json::from_str(trimmed)
+                .map_err(|e| AppError::Validation(format!("Invalid JSON dataset: {e}")))?;
+
+            // 1. Canonical MCraft envelope (`{ "items": [...] }`)
+            if val.get("items").and_then(|v| v.as_array()).is_some() {
+                if let Ok(env) = serde_json::from_value::<CanonicalEnvelope>(val.clone()) {
                     edition_tag = env.edition;
                     for item in env.items {
                         match row_to_payload(item, edition_tag.as_deref()) {
@@ -383,25 +479,8 @@ pub fn import_ncert_qa_from_str(
                             None => invalid_count += 1,
                         }
                     }
-                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                    if let Some(arr) = val.as_array() {
-                        for row in arr {
-                            match parse_flexible_json_value(row.clone())
-                                .and_then(|i| row_to_payload(i, None))
-                            {
-                                Some(p) => parsed_items.push(p),
-                                None => invalid_count += 1,
-                            }
-                        }
-                    } else {
-                        invalid_count += 1;
-                    }
-                }
-            } else {
-                let val: serde_json::Value = serde_json::from_str(trimmed)
-                    .map_err(|e| AppError::Validation(format!("Invalid JSON dataset: {e}")))?;
-                if let Some(arr) = val.as_array() {
-                    for row in arr {
+                } else {
+                    for row in val["items"].as_array().unwrap() {
                         match parse_flexible_json_value(row.clone())
                             .and_then(|i| row_to_payload(i, None))
                         {
@@ -409,13 +488,40 @@ pub fn import_ncert_qa_from_str(
                             None => invalid_count += 1,
                         }
                     }
-                } else if let Some(p) =
-                    parse_flexible_json_value(val).and_then(|i| row_to_payload(i, None))
-                {
-                    parsed_items.push(p);
-                } else {
-                    invalid_count += 1;
                 }
+            }
+            // 2. Hugging Face Dataset Viewer API `/rows` JSON (`{ "features": [...], "rows": [{ "row": {...} }] }`)
+            else if let Some(hf_rows) = val.get("rows").and_then(|v| v.as_array()) {
+                for entry in hf_rows {
+                    let row_obj = entry.get("row").unwrap_or(entry);
+                    match parse_flexible_json_value(row_obj.clone())
+                        .and_then(|i| row_to_payload(i, None))
+                    {
+                        Some(p) => parsed_items.push(p),
+                        None => invalid_count += 1,
+                    }
+                }
+            }
+            // 3. JSON array of question objects
+            else if let Some(arr) = val.as_array() {
+                for row in arr {
+                    let row_obj = row.get("row").unwrap_or(row);
+                    match parse_flexible_json_value(row_obj.clone())
+                        .and_then(|i| row_to_payload(i, None))
+                    {
+                        Some(p) => parsed_items.push(p),
+                        None => invalid_count += 1,
+                    }
+                }
+            }
+            // 4. Single question object (`{ "Question": "...", "Answer": "..." }` or `{ "instruction": "...", "output": "..." }`)
+            else if let Some(p) =
+                parse_flexible_json_value(val).and_then(|i| row_to_payload(i, None))
+            {
+                parsed_items.push(p);
+            } else {
+                invalid_count += 1;
+                warnings.push("JSON object did not match MCraft, Hugging Face /rows, or Q&A schemas.".into());
             }
         }
         "jsonl" => {
@@ -448,8 +554,8 @@ pub fn import_ncert_qa_from_str(
             let col = |names: &[&str]| -> Option<usize> {
                 header.iter().position(|h| names.contains(&h.as_str()))
             };
-            let stem_i = col(&["stem", "question", "prompt"]);
-            let ans_i = col(&["answer", "answer_key", "solution"]);
+            let stem_i = col(&["stem", "question", "prompt", "instruction", "input"]);
+            let ans_i = col(&["answer", "answer_key", "solution", "output", "response"]);
             let grade_i = col(&["grade", "grade_level", "class"]);
             let subj_i = col(&["subject", "subject_code"]);
             let diff_i = col(&["difficulty"]);
@@ -656,6 +762,67 @@ mod tests {
         let cov = compute_ncert_qa_coverage(&pool).unwrap();
         assert!(cov.iter().any(|r| r.grade_level == 10 && r.chemistry_diagrams == 1));
         assert!(cov.iter().any(|r| r.grade_level == 8 && r.math_diagrams == 1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imports_raw_hf_rows_envelope_kadamparth_and_foundry_schemas() {
+        let dir = std::env::temp_dir().join(format!("mcraft_hf_env_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pool = init_pool(&dir.join("test.db"), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into()).unwrap();
+
+        let raw_hf_payload = r#"{
+          "features": [{"name": "Question"}, {"name": "Answer"}],
+          "rows": [
+            {
+              "row_idx": 0,
+              "row": {
+                "Topic": "Electric Charges and Fields",
+                "Explanation": "Static electricity buildup.",
+                "Question": "What causes a spark when removing synthetic clothes?",
+                "Answer": "Buildup and sudden discharge of static electricity.",
+                "Difficulty": "Easy",
+                "subject": "Physics",
+                "grade": 12
+              }
+            },
+            {
+              "row_idx": 1,
+              "row": {
+                "instruction": "দুটি উদাহরণসহ 'নেটিকেট' (Netiquette)-এর ধারণাটি ব্যাখ্যা করো।",
+                "output": "নেটিকেট হলো 'নেটওয়ার্ক এটিকেট'-এর সংক্ষিপ্ত রূপ।",
+                "subject": "CS",
+                "grade": 10
+              }
+            },
+            {
+              "row_idx": 2,
+              "row": {
+                "text": "<s>[INST] Define Ohm's law. [/INST] Current is proportional to voltage at constant temperature. </s>"
+              }
+            }
+          ]
+        }"#;
+
+        let res = import_ncert_qa_from_str(&pool, raw_hf_payload, Some("auto"), false).unwrap();
+        assert_eq!(res.invalid_count, 0);
+        assert_eq!(res.imported_count, 3);
+
+        let stored = list_json::<QuestionPayload>(&pool, Table::Questions).unwrap();
+        let bn = stored.iter().find(|q| q.payload.stem.contains("নেটিকেট")).unwrap();
+        assert_eq!(bn.payload.language_code, "bn");
+        let inst = stored.iter().find(|q| q.payload.stem.contains("Ohm's law")).unwrap();
+        assert!(inst.payload.answer_key.contains("proportional to voltage"));
+        let phy = stored.iter().find(|q| q.payload.stem.contains("synthetic clothes")).unwrap();
+        assert_eq!(phy.payload.grade_level, 12);
+        assert_eq!(phy.payload.difficulty, "easy");
+
+        // Also test single standalone object (no items wrapper)
+        let single_obj = r#"{"Question":"What are the two main types of reproduction?","Answer":"Asexual and sexual.","Difficulty":"Easy","subject":"Biology","grade":12}"#;
+        let single_res = import_ncert_qa_from_str(&pool, single_obj, Some("auto"), false).unwrap();
+        assert_eq!(single_res.imported_count, 1);
+        assert_eq!(single_res.invalid_count, 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

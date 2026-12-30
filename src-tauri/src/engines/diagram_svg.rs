@@ -792,4 +792,16 @@ mod tests {
         assert!(mono.contains("#f1f5f9"));
         assert!(!mono.contains("#059669"));
     }
+
+    #[test]
+    fn sanitize_preserves_embedded_bioicon_data_url() {
+        let data_url = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMTAiIGZpbGw9IiNkY2ZjZTciIHN0cm9rZT0iIzE2NjUzNCIvPjwvc3ZnPg==";
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><image x="10" y="10" width="120" height="120" href="{data_url}"/></svg>"##
+        );
+        let clean = sanitize_svg_markup(&svg);
+        assert!(clean.contains(data_url));
+        let mono = normalize_svg_for_print(&clean);
+        assert!(mono.contains(data_url));
+    }
 }

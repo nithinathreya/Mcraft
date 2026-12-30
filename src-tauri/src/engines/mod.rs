@@ -16,6 +16,7 @@ pub mod diagram_svg;
 pub mod dial_qr;
 pub mod gradebook_engine;
 pub mod grammar_engine;
+pub mod huggingface_datasets;
 pub mod indian_exam_registry;
 pub mod indian_holiday_engine;
 pub mod indic_ime;
