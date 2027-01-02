@@ -28,6 +28,7 @@ export default defineConfig({
         deps.filter(
           (d) =>
             !d.includes("vendor-excalidraw") &&
+            !d.includes("vendor-jsxgraph") &&
             !d.includes("vendor-katex") &&
             !d.includes("vendor-editor") &&
             !d.includes("vendor-pdfjs") &&
@@ -37,6 +38,7 @@ export default defineConfig({
             !d.includes("cynefin") &&
             !d.includes("swimlanes") &&
             !d.includes("Diagram") &&
+            !d.includes("StemLabView") &&
             !d.includes("MindMapView") &&
             !d.includes("StudyPlanView") &&
             !d.includes("NcertHubView")
@@ -56,6 +58,9 @@ export default defineConfig({
           }
           if (id.includes("@excalidraw")) {
             return "vendor-excalidraw";
+          }
+          if (id.includes("/node_modules/jsxgraph/")) {
+            return "vendor-jsxgraph";
           }
           if (id.includes("katex")) {
             return "vendor-katex";

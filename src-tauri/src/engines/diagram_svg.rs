@@ -700,6 +700,22 @@ pub fn render_question_diagram_svg(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 90" role="img" aria-label="{alt}"><rect x="2" y="2" width="316" height="86" rx="8" fill="#f8fafc" stroke="#cbd5e1"/><text x="160" y="48" text-anchor="middle" font-size="12" fill="#334155">{alt}</text></svg>"##
             )
         }
+        QuestionDiagram::JsxGraph(spec) => {
+            let raw = if mode == "solution" {
+                spec.solution_svg
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(&spec.question_svg)
+            } else {
+                &spec.question_svg
+            };
+            let clean = sanitize_svg_markup(raw);
+            if mode == "print" {
+                normalize_svg_for_print(&clean)
+            } else {
+                clean
+            }
+        }
     }
 }
 
@@ -803,5 +819,30 @@ mod tests {
         assert!(clean.contains(data_url));
         let mono = normalize_svg_for_print(&clean);
         assert!(mono.contains(data_url));
+    }
+
+    #[test]
+    fn jsxgraph_diagram_sanitizes_and_normalizes_for_print() {
+        use crate::domain::test_exam::JsxGraphDiagramSpec;
+        let spec = QuestionDiagram::JsxGraph(JsxGraphDiagramSpec {
+            subject: "math".into(),
+            diagram_version: 1,
+            alt_text: "Quadratic parabola".into(),
+            caption: None,
+            jsxgraph_spec: serde_json::json!({"version": 1, "mode": "2d"}),
+            question_svg: r##"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)" viewBox="0 0 300 200"><script>bad()</script><path stroke="#0284c7" fill="#dcfce7" d="M0 100 Q150 0 300 100"/></svg>"##.into(),
+            solution_svg: Some(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200"><path stroke="#059669" fill="none" d="M0 100 Q150 0 300 100"/><text x="140" y="50">Vertex</text></svg>"##.into()),
+            interactive_in_quiz: Some(true),
+        });
+        let q = render_question_diagram_svg(&spec, "question", "en");
+        assert!(!q.contains("<script"));
+        assert!(!q.contains("onload="));
+        assert!(q.contains("#0284c7"));
+        let s = render_question_diagram_svg(&spec, "solution", "en");
+        assert!(s.contains("Vertex"));
+        assert!(s.contains("#059669"));
+        let p = render_question_diagram_svg(&spec, "print", "en");
+        assert!(p.contains("#111827"));
+        assert!(!p.contains("#0284c7"));
     }
 }

@@ -84,6 +84,7 @@ Used by MCraft's pure-Rust offline dictionary engine (`src-tauri/src/engines/sta
 | [mozilla/pdf.js](https://github.com/mozilla/pdf.js) (`pdfjs-dist`) | In-app PDF rendering & text layer |
 | [Hopding/pdf-lib](https://github.com/Hopding/pdf-lib) | Client-side PDF annotation export & merging |
 | [excalidraw/excalidraw](https://github.com/excalidraw/excalidraw) & [excalidraw/mermaid-to-excalidraw](https://github.com/excalidraw/mermaid-to-excalidraw) | Mind map & whiteboard canvas |
+| [jsxgraph/jsxgraph](https://github.com/jsxgraph/jsxgraph) (`jsxgraph`, MIT License) | Interactive 2D/3D geometry, calculus, vector fields, physics simulations & auto-graded graphical questions |
 | [ueberdosis/tiptap](https://github.com/ueberdosis/tiptap) (`@tiptap/react`, `@tiptap/starter-kit`) | Rich text note editor |
 | [xyflow/xyflow](https://github.com/xyflow/xyflow) (`@xyflow/react`) | Node/flow diagrams |
 | [vitest-dev/vitest](https://github.com/vitest-dev/vitest) | Unit testing |

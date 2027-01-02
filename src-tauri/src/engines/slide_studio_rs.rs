@@ -214,6 +214,10 @@ pub struct SlideElement {
     pub fragment_effect: Option<String>,
     #[serde(default)]
     pub auto_animate_id: Option<String>,
+    #[serde(default)]
+    pub jsxgraph_spec: Option<serde_json::Value>,
+    #[serde(default)]
+    pub jsxgraph_fallback_svg: Option<String>,
 }
 
 fn default_align() -> String {
@@ -349,6 +353,8 @@ pub fn make_default_element(kind: &str, rect: [f64; 4], z_index: u32) -> SlideEl
         fragment_order: None,
         fragment_effect: None,
         auto_animate_id: None,
+        jsxgraph_spec: None,
+        jsxgraph_fallback_svg: None,
     }
 }
 
@@ -1038,6 +1044,8 @@ pub fn hydrate_ir_from_legacy_deck(
                         fragment_order: frag_order,
                         fragment_effect: frag_order.map(|_| "fade-up".to_string()),
                         auto_animate_id: None,
+                        jsxgraph_spec: None,
+                        jsxgraph_fallback_svg: None,
                     });
                 }
             }

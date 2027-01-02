@@ -277,7 +277,7 @@ export interface ChartDataSpec {
 
 export interface SlideElement {
   id: string;
-  kind: "textbox" | "shape" | "table" | "code" | "math" | "chart" | "picture" | string;
+  kind: "textbox" | "shape" | "table" | "code" | "math" | "chart" | "picture" | "jsxgraph" | string;
   rect: [number, number, number, number];
   z_index: number;
   text?: string | null;
@@ -301,6 +301,8 @@ export interface SlideElement {
   fragment_order?: number | null;
   fragment_effect?: "fade-in" | "fade-up" | "highlight" | "strike" | "grow" | string | null;
   auto_animate_id?: string | null;
+  jsxgraph_spec?: import("@/components/jsxgraph/jsxgraphSpec").JsxGraphSpec | null;
+  jsxgraph_fallback_svg?: string | null;
 }
 
 export interface SlideNode {
@@ -417,6 +419,8 @@ export function irToMarkdownDraft(ir?: SlideDeckIr | null): string {
               lines.push(`<!-- mcraft:picture ${el.image_relpath} -->`);
             } else if (el.kind === "chart" && el.chart_data) {
               lines.push(`<!-- mcraft:chart ${JSON.stringify(el.chart_data)} -->`);
+            } else if (el.kind === "jsxgraph" && el.jsxgraph_spec) {
+              lines.push(`<!-- mcraft:jsxgraph ${JSON.stringify(el.jsxgraph_spec)} -->`);
             } else if (el.text && el.text.trim() !== sl.title.trim()) {
               const frag = el.fragment_order ? ' <!-- .element: class="fragment" -->' : "";
               lines.push(`${el.text}${frag}`);

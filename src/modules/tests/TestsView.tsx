@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Printer, CheckCircle2, AlertTriangle, RotateCcw, Pencil, Trash2, Check, Languages, KeyRound, Repeat, Upload, SlidersHorizontal, Play, Share2, ChevronDown, Wifi, QrCode, Tag, Send, Search, FilePlus2, GraduationCap, Save, Eye, EyeOff, PenTool } from "lucide-react";
+import { Plus, Printer, CheckCircle2, AlertTriangle, RotateCcw, Pencil, Trash2, Check, Languages, KeyRound, Repeat, Upload, SlidersHorizontal, Play, Share2, ChevronDown, Wifi, QrCode, Tag, Send, Search, FilePlus2, GraduationCap, Save, Eye, EyeOff, PenTool, Compass } from "lucide-react";
 import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { MathText } from "@/components/pdf/MathText";
 import { renderPdfMathHtml } from "@/components/pdf/pdfMathFormat";
@@ -10,6 +10,7 @@ import { TaxonomyChipBar } from "@/components/common/TaxonomyChipBar";
 import { TaxonomyTagModal } from "@/components/common/TaxonomyTagModal";
 import { DialCodeBadge } from "@/components/common/DialCodeBadge";
 import { DiagramEditorModal } from "@/components/common/DiagramEditorModal";
+import { JsxGraphStudioModal } from "@/components/jsxgraph/JsxGraphStudioModal";
 import { QuestionDiagramRenderer } from "@/components/common/QuestionDiagramRenderer";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import { filterClassesForSession } from "@/lib/rbac";
@@ -80,6 +81,11 @@ export const TestsView: React.FC = () => {
   const [newLoCode, setNewLoCode] = useState("");
   const [newTagsRaw, setNewTagsRaw] = useState("");
   const [newDiagram, setNewDiagram] = useState<QuestionDiagram | null>(null);
+  const [jsxGraphTarget, setJsxGraphTarget] = useState<
+    | null
+    | { mode: "new" }
+    | { mode: "existing"; question: JsonDocument<QuestionPayload> }
+  >(null);
   const [diagramModalTarget, setDiagramModalTarget] = useState<
     | null
     | { mode: "new" }
@@ -1715,7 +1721,17 @@ export const TestsView: React.FC = () => {
                 className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--accent-primary)]/40 bg-[var(--accent-subtle)] px-2.5 text-xs font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-white"
               >
                 <PenTool className="h-3.5 w-3.5" />
-                {newDiagram ? "Edit Diagram in Excalidraw" : "Draw Diagram in Excalidraw (Math / Chem / Bio)"}
+                {newDiagram?.kind === "excalidraw"
+                  ? "Edit Diagram in Excalidraw"
+                  : "Draw Diagram in Excalidraw (Math / Chem / Bio)"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setJsxGraphTarget({ mode: "new" })}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:bg-[var(--accent-subtle)]"
+              >
+                <Compass className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                {newDiagram?.kind === "jsxgraph" ? "Edit Interactive Graph" : "Create Interactive Graph (JSXGraph)"}
               </button>
               {newDiagram && (
                 <button
@@ -1732,7 +1748,13 @@ export const TestsView: React.FC = () => {
                 diagram={newDiagram}
                 mode="question"
                 compact
-                onEdit={() => setDiagramModalTarget({ mode: "new" })}
+                onEdit={() => {
+                  if (newDiagram.kind === "jsxgraph") {
+                    setJsxGraphTarget({ mode: "new" });
+                  } else {
+                    setDiagramModalTarget({ mode: "new" });
+                  }
+                }}
               />
             )}
             {isMcqType(newType) && (
@@ -2048,6 +2070,28 @@ export const TestsView: React.FC = () => {
                           className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1"
                         />
                       </div>
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setJsxGraphTarget({ mode: "existing", question: q })}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:bg-[var(--accent-subtle)]"
+                        >
+                          <Compass className="h-3 w-3 text-[var(--accent-primary)]" />
+                          {q.payload.diagram?.kind === "jsxgraph"
+                            ? "Edit Interactive Graph"
+                            : "Add Interactive Graph"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDiagramModalTarget({ mode: "existing", question: q })}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                        >
+                          <PenTool className="h-3 w-3" />
+                          {q.payload.diagram?.kind === "excalidraw"
+                            ? "Edit Excalidraw Diagram"
+                            : "Add Excalidraw Diagram"}
+                        </button>
+                      </div>
                       {isMcqType(q.payload.question_type) && (
                         <div className="space-y-1.5 pt-1">
                           <div className="grid grid-cols-2 gap-1.5">
@@ -2216,17 +2260,32 @@ export const TestsView: React.FC = () => {
                             diagram={q.payload.diagram}
                             mode="question"
                             compact
-                            onEdit={() => setDiagramModalTarget({ mode: "existing", question: q })}
+                            onEdit={() => {
+                              if (q.payload.diagram?.kind === "jsxgraph") {
+                                setJsxGraphTarget({ mode: "existing", question: q });
+                              } else {
+                                setDiagramModalTarget({ mode: "existing", question: q });
+                              }
+                            }}
                           />
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => setDiagramModalTarget({ mode: "existing", question: q })}
-                          className="mt-1.5 inline-flex items-center gap-1 rounded border border-[var(--border-default)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
-                        >
-                          <PenTool className="h-2.5 w-2.5" /> Add Excalidraw Diagram
-                        </button>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setJsxGraphTarget({ mode: "existing", question: q })}
+                            className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                          >
+                            <Compass className="h-2.5 w-2.5 text-[var(--accent-primary)]" /> Add Interactive Graph
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDiagramModalTarget({ mode: "existing", question: q })}
+                            className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+                          >
+                            <PenTool className="h-2.5 w-2.5" /> Add Excalidraw Diagram
+                          </button>
+                        </div>
                       )}
                       {q.payload.code_block && (
                         <pre className="mt-2 overflow-x-auto rounded bg-slate-900 p-2.5 font-mono text-[11px] text-slate-100">
@@ -2481,6 +2540,67 @@ export const TestsView: React.FC = () => {
         }
         onCancel={() => setExamPendingDelete(null)}
         onConfirm={handleConfirmDeleteExam}
+      />
+
+      <JsxGraphStudioModal
+        open={Boolean(jsxGraphTarget)}
+        onClose={() => setJsxGraphTarget(null)}
+        initialSpec={
+          jsxGraphTarget?.mode === "existing"
+            ? jsxGraphTarget.question.payload.diagram?.kind === "jsxgraph"
+              ? jsxGraphTarget.question.payload.diagram.jsxgraph_spec
+              : null
+            : newDiagram?.kind === "jsxgraph"
+            ? newDiagram.jsxgraph_spec
+            : null
+        }
+        initialAltText={
+          jsxGraphTarget?.mode === "existing"
+            ? jsxGraphTarget.question.payload.diagram?.kind === "jsxgraph"
+              ? jsxGraphTarget.question.payload.diagram.alt_text
+              : undefined
+            : newDiagram?.kind === "jsxgraph"
+            ? newDiagram.alt_text
+            : undefined
+        }
+        initialCaption={
+          jsxGraphTarget?.mode === "existing"
+            ? jsxGraphTarget.question.payload.diagram?.kind === "jsxgraph"
+              ? jsxGraphTarget.question.payload.diagram.caption ?? undefined
+              : undefined
+            : newDiagram?.kind === "jsxgraph"
+            ? newDiagram.caption ?? undefined
+            : undefined
+        }
+        allowSaveToQuestionBank={jsxGraphTarget?.mode !== "existing"}
+        onSave={async (result) => {
+          const nextDiagram: QuestionDiagram = {
+            kind: "jsxgraph",
+            subject: result.spec.subject,
+            diagram_version: 1,
+            alt_text: result.altText,
+            caption: result.caption ?? null,
+            jsxgraph_spec: result.spec,
+            question_svg: result.questionSvg,
+            solution_svg: result.solutionSvg,
+            interactive_in_quiz: result.interactiveInQuiz ?? true,
+          };
+          if (jsxGraphTarget?.mode === "existing") {
+            const qDoc = jsxGraphTarget.question;
+            const updatedPayload: QuestionPayload = { ...qDoc.payload, diagram: nextDiagram };
+            const saved = await tauriApi.upsertQuestion(updatedPayload, qDoc.id);
+            setQuestions((prev) => prev.map((x) => (x.id === saved.id ? saved : x)));
+            showToast("Updated interactive JSXGraph diagram on question.");
+            return;
+          }
+          setNewDiagram(nextDiagram);
+          showToast("Attached interactive JSXGraph diagram to question.");
+        }}
+        onQuestionSaved={async () => {
+          const fresh = await tauriApi.listQuestions().catch(() => []);
+          if (fresh.length > 0) setQuestions(fresh);
+          showToast("Saved new JSXGraph question to Question Bank!");
+        }}
       />
 
       <DiagramEditorModal

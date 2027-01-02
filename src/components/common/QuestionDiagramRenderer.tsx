@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Maximize2, Pencil, X } from "lucide-react";
+import { Compass, Maximize2, Pencil, X } from "lucide-react";
+import { JsxGraphBoard } from "@/components/jsxgraph/JsxGraphBoard";
 import { tauriApi } from "@/lib/tauriApi";
 import type { QuestionDiagram } from "@/lib/types";
 
@@ -27,11 +28,20 @@ export const QuestionDiagramRenderer: React.FC<QuestionDiagramRendererProps> = (
 }) => {
   const [svgMarkup, setSvgMarkup] = useState<string>("");
   const [zoomOpen, setZoomOpen] = useState(false);
+  const [liveInteract, setLiveInteract] = useState(
+    diagram.kind === "jsxgraph" && Boolean(diagram.interactive_in_quiz) && mode !== "print"
+  );
+
+  useEffect(() => {
+    setLiveInteract(
+      diagram.kind === "jsxgraph" && Boolean(diagram.interactive_in_quiz) && mode !== "print"
+    );
+  }, [diagram, mode]);
 
   useEffect(() => {
     let cancelled = false;
-    // Fast path for pre-rendered Excalidraw SVGs when not in print mode
-    if (diagram.kind === "excalidraw" && mode !== "print") {
+    // Fast path for pre-rendered Excalidraw or JSXGraph SVGs when not in print mode
+    if ((diagram.kind === "excalidraw" || diagram.kind === "jsxgraph") && mode !== "print") {
       const fast =
         mode === "solution" && diagram.solution_svg
           ? diagram.solution_svg
@@ -45,7 +55,7 @@ export const QuestionDiagramRenderer: React.FC<QuestionDiagramRendererProps> = (
         if (!cancelled) setSvgMarkup(svg);
       })
       .catch(() => {
-        if (!cancelled && diagram.kind === "excalidraw") {
+        if (!cancelled && (diagram.kind === "excalidraw" || diagram.kind === "jsxgraph")) {
           setSvgMarkup(diagram.question_svg);
         }
       });
@@ -57,6 +67,8 @@ export const QuestionDiagramRenderer: React.FC<QuestionDiagramRendererProps> = (
   const subjectBadge =
     diagram.kind === "excalidraw"
       ? `${diagram.subject} • Excalidraw`
+      : diagram.kind === "jsxgraph"
+      ? `${diagram.subject} • JSXGraph Interactive`
       : diagram.kind === "geometry"
       ? "Math Geometry"
       : diagram.kind === "biology"
@@ -78,6 +90,20 @@ export const QuestionDiagramRenderer: React.FC<QuestionDiagramRendererProps> = (
             {mode === "solution" ? " • Solution" : mode === "print" ? " • Print B&W" : ""}
           </span>
           <div className="flex items-center gap-1">
+            {diagram.kind === "jsxgraph" && mode !== "print" && (
+              <button
+                type="button"
+                onClick={() => setLiveInteract((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                  liveInteract
+                    ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-primary)]"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                <Compass className="h-2.5 w-2.5" />
+                {liveInteract ? "Static SVG" : "Interact Live"}
+              </button>
+            )}
             {onEdit && (
               <button
                 type="button"
@@ -85,7 +111,11 @@ export const QuestionDiagramRenderer: React.FC<QuestionDiagramRendererProps> = (
                 className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
               >
                 <Pencil className="h-2.5 w-2.5" />
-                {diagram.kind === "excalidraw" ? "Edit in Excalidraw" : "Customize in Excalidraw"}
+                {diagram.kind === "jsxgraph"
+                  ? "Edit Graph"
+                  : diagram.kind === "excalidraw"
+                  ? "Edit in Excalidraw"
+                  : "Customize in Excalidraw"}
               </button>
             )}
             <button
@@ -99,7 +129,15 @@ export const QuestionDiagramRenderer: React.FC<QuestionDiagramRendererProps> = (
           </div>
         </div>
 
-        {svgMarkup ? (
+        {diagram.kind === "jsxgraph" && liveInteract && mode !== "print" ? (
+          <JsxGraphBoard
+            spec={diagram.jsxgraph_spec}
+            displayMode={mode === "solution" ? "solution" : "assessment"}
+            interactive
+            showToolbar
+            height={compact ? 240 : 340}
+          />
+        ) : svgMarkup ? (
           <div
             onClick={() => setZoomOpen(true)}
             role="img"

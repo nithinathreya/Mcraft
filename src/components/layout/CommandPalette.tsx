@@ -38,6 +38,7 @@ export const CommandPalette: React.FC = () => {
       ["study-plan", "Study Plan Editor", "G then S"],
       ["prepare-notes", "Prepare Notes Studio", "G then W"],
       ["mindmap", "Mind Map Studio", "G then M"],
+      ["stem-lab", "STEM Lab (2D/3D JSXGraph)", ""],
       ["slideshow", "MCraft Slide Studio", "G then P"],
       ["ncert-hub", "NCERT Books Hub (1–12)", "G then N"],
       ["exam-prep", "All-India Exam Prep Studio (10/11/12 & JEE/NEET)", "G then E"],

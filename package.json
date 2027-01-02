@@ -24,6 +24,7 @@
     "@xyflow/react": "^12.3.0",
     "framer-motion": "^11.11.0",
     "i18next": "^23.16.0",
+    "jsxgraph": "^1.14.4",
     "katex": "^0.16.47",
     "lucide-react": "^0.460.0",
     "pdf-lib": "^1.17.1",

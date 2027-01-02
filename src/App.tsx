@@ -40,6 +40,9 @@ const PrepareNotesView = lazy(() =>
 const MindMapView = lazy(() =>
   import("@/modules/mindmap/MindMapView").then((m) => ({ default: m.MindMapView }))
 );
+const StemLabView = lazy(() =>
+  import("@/modules/stem-lab/StemLabView").then((m) => ({ default: m.StemLabView }))
+);
 const SlideStudioView = lazy(() =>
   import("@/modules/slideshow/SlideStudioView").then((m) => ({ default: m.SlideStudioView }))
 );
@@ -674,6 +677,8 @@ export default function App() {
         return <PrepareNotesView />;
       case "mindmap":
         return <MindMapView />;
+      case "stem-lab":
+        return <StemLabView />;
       case "slideshow":
         return <SlideStudioView />;
       case "ncert-hub":

@@ -229,19 +229,29 @@ export function renderPdfMathHtml(rawText: string): string | null {
   }
 
   // Case 2: Short standalone equation / expression (common in Text Layout spans & formula lines)
+  const MATH_ONLY_WORDS = new Set([
+    "sin", "cos", "tan", "cot", "sec", "csc",
+    "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
+    "log", "ln", "exp", "lim", "max", "min", "mod", "det",
+    "deg", "rad", "dx", "dy", "dz", "dt", "dr", "da",
+    "mol", "kg", "cm", "mm", "km", "hz", "pa", "ev", "kj", "kw", "ma", "mv", "ph",
+  ]);
   const trimmed = text.trim();
   const wordCount = trimmed.split(/\s+/).length;
-  const alphaWords = trimmed.match(/\b[A-Za-z]{4,}\b/g)?.length ?? 0;
-  if (texCmd && alphaWords <= 2) {
+  const proseWords = (trimmed.match(/\b[A-Za-z]{2,}\b/g) ?? []).filter(
+    (w) => !MATH_ONLY_WORDS.has(w.toLowerCase())
+  );
+  const looksLikeSentence = trimmed.endsWith("?") || trimmed.includes(". ");
+  if (texCmd && proseWords.length === 0 && !looksLikeSentence) {
     return safeKatex(normalizePdfExprToLatex(trimmed), false);
   }
-  if (cue && wordCount <= 12 && alphaWords <= 2 && !trimmed.includes(". ")) {
+  if (cue && wordCount <= 12 && proseWords.length === 0 && !looksLikeSentence) {
     return safeKatex(normalizePdfExprToLatex(trimmed), false);
   }
 
   // Case 3: Mixed prose + inline math fragments (replace individual formula tokens with KaTeX)
   const inlineExprRe =
-    /((?:[A-Za-z0-9()]+(?:\s*(?:[+\-*/=×÷±≤≥≠≈→]|->)\s*[A-Za-z0-9()√⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉^_{}]+)+)|(?:√\s*(?:\([^()]+\)|[A-Za-z0-9]+))|(?:\bd\s*[A-Za-z]\s*\/\s*d\s*[A-Za-z]\b)|(?:\b(?:H2O|H2SO4|CO2|NH3)\b)|(?:[A-Za-z0-9)]+[⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]+(?:\^[A-Za-z0-9({-]+)?)|(?:[A-Za-z0-9)]+\^[A-Za-z0-9({-]+[)}]?))/g;
+    /((?:[A-Za-z0-9()]+(?:\s*(?:[+\-*/=×÷±≤≥≠≈→]|->)\s*[+\-]?[A-Za-z0-9()√⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉^_{}]+)+)|(?:√\s*(?:\([^()]+\)|[A-Za-z0-9]+))|(?:\bd\s*[A-Za-z]\s*\/\s*d\s*[A-Za-z]\b)|(?:\b(?:H2O|H2SO4|CO2|NH3)\b)|(?:[A-Za-z0-9)]+[⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]+(?:\^[A-Za-z0-9({-]+)?)|(?:[A-Za-z0-9)]+\^[A-Za-z0-9({-]+[)}]?))/g;
   let html = "";
   let last = 0;
   let m: RegExpExecArray | null;

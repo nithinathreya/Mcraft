@@ -175,6 +175,22 @@ pub struct VaultImageDiagramSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsxGraphDiagramSpec {
+    pub subject: String,
+    #[serde(default = "default_diagram_version")]
+    pub diagram_version: u32,
+    pub alt_text: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+    pub jsxgraph_spec: serde_json::Value,
+    pub question_svg: String,
+    #[serde(default)]
+    pub solution_svg: Option<String>,
+    #[serde(default)]
+    pub interactive_in_quiz: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QuestionDiagram {
     Excalidraw(ExcalidrawDiagramSpec),
@@ -182,6 +198,7 @@ pub enum QuestionDiagram {
     Biology(BiologyDiagramSpec),
     Svg(RawSvgDiagramSpec),
     VaultImage(VaultImageDiagramSpec),
+    JsxGraph(JsxGraphDiagramSpec),
 }
 
 impl QuestionDiagram {
@@ -192,6 +209,7 @@ impl QuestionDiagram {
             QuestionDiagram::Biology(d) => &d.alt_text,
             QuestionDiagram::Svg(d) => &d.alt_text,
             QuestionDiagram::VaultImage(d) => &d.alt_text,
+            QuestionDiagram::JsxGraph(d) => &d.alt_text,
         }
     }
 
@@ -202,6 +220,7 @@ impl QuestionDiagram {
             QuestionDiagram::Biology(_) => "biology",
             QuestionDiagram::Svg(_) => "general",
             QuestionDiagram::VaultImage(_) => "general",
+            QuestionDiagram::JsxGraph(d) => d.subject.as_str(),
         }
     }
 }

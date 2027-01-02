@@ -129,6 +129,11 @@ fn sanitize_diagram(d: QuestionDiagram) -> QuestionDiagram {
             bio.base_svg = bio.base_svg.map(|s| sanitize_svg_markup(&s));
             QuestionDiagram::Biology(bio)
         }
+        QuestionDiagram::JsxGraph(mut jxg) => {
+            jxg.question_svg = sanitize_svg_markup(&jxg.question_svg);
+            jxg.solution_svg = jxg.solution_svg.map(|s| sanitize_svg_markup(&s));
+            QuestionDiagram::JsxGraph(jxg)
+        }
         other => other,
     }
 }

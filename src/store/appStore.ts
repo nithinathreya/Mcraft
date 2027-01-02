@@ -27,6 +27,7 @@ export type ModuleId =
   | "study-plan"
   | "prepare-notes"
   | "mindmap"
+  | "stem-lab"
   | "slideshow"
   | "ncert-hub"
   | "exam-prep"

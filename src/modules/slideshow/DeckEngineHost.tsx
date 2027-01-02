@@ -49,6 +49,7 @@ interface DeckEngineHostProps {
   onReorderSlides: (fromH: number, fromV: number, toH: number, toV: number) => void;
   onUpsertElement: (el: SlideElement) => void;
   onDeleteElement: (elementId: string) => void;
+  onEditJsxGraph?: (el: SlideElement) => void;
   onSelectionChange?: (elementId: string | null) => void;
   onUpdateSlideMeta: (patch: SlideMetaPatch) => void;
   onCompileMarkdown: (markdown: string) => void;
@@ -83,6 +84,7 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
   onReorderSlides,
   onUpsertElement,
   onDeleteElement,
+  onEditJsxGraph,
   onSelectionChange,
   onUpdateSlideMeta,
   onCompileMarkdown,
@@ -465,6 +467,7 @@ export const DeckEngineHost: React.FC<DeckEngineHostProps> = ({
                 autoAnimatePairs={autoAnimatePairs}
                 onUpsertElement={onUpsertElement}
                 onDeleteElement={onDeleteElement}
+                onEditJsxGraph={onEditJsxGraph}
                 onSelectionChange={onSelectionChange}
                 onUndo={onUndo}
                 onRedo={onRedo}

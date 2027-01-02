@@ -32,6 +32,7 @@ import { SmartPasteModal, TableBuilderModal } from "./NoteStudioModals";
 import { NoteRichPreview } from "./NoteRichPreview";
 import { SelectionFormatBar } from "./SelectionFormatBar";
 import { SLASH_COMMANDS, SlashInsertMenu } from "./SlashInsertMenu";
+import { JsxGraphStudioModal } from "@/components/jsxgraph/JsxGraphStudioModal";
 
 export interface WordCraftHostHandle {
   jumpToLine: (line: number) => void;
@@ -147,6 +148,7 @@ export const WordCraftHost = React.forwardRef<WordCraftHostHandle, WordCraftHost
     // Inline modals
     const [showTable, setShowTable] = useState(false);
     const [showSmartPaste, setShowSmartPaste] = useState(false);
+    const [showJsxGraph, setShowJsxGraph] = useState(false);
 
     useImperativeHandle(ref, () => ({
       jumpToLine: (line: number) => {
@@ -713,6 +715,7 @@ export const WordCraftHost = React.forwardRef<WordCraftHostHandle, WordCraftHost
                     else if (cmd.id === "bullet") wrapSelection("- ", "", "Item");
                     else if (cmd.id === "quote") wrapSelection("> ", "", "Quote");
                     else if (cmd.id === "latex") insertAtCaret("\n$$\nE = mc^2\n$$\n");
+                    else if (cmd.id === "jsxgraph") setShowJsxGraph(true);
                     else if (cmd.id === "table") setShowTable(true);
                     else if (cmd.id === "comment") wrapSelection("%%", "%%", "comment");
                     else if (cmd.id === "paste") setShowSmartPaste(true);
@@ -987,6 +990,7 @@ export const WordCraftHost = React.forwardRef<WordCraftHostHandle, WordCraftHost
             else if (id === "bullet") wrapSelection("- ", "", "Item");
             else if (id === "quote") wrapSelection("> ", "", "Quote");
             else if (id === "latex") insertAtCaret("\n$$\nE = mc^2\n$$\n");
+            else if (id === "jsxgraph") setShowJsxGraph(true);
             else if (id === "table") setShowTable(true);
             else if (id === "comment") wrapSelection("%%", "%%", "comment");
             else if (id === "paste") setShowSmartPaste(true);
@@ -1006,6 +1010,15 @@ export const WordCraftHost = React.forwardRef<WordCraftHostHandle, WordCraftHost
             onClose={() => setShowSmartPaste(false)}
           />
         )}
+        <JsxGraphStudioModal
+          open={showJsxGraph}
+          onClose={() => setShowJsxGraph(false)}
+          onSave={(result) => {
+            const jsonBlock = `\n\`\`\`jsxgraph\n${JSON.stringify(result.spec)}\n\`\`\`\n`;
+            insertAtCaret(jsonBlock);
+            setRightPane("preview");
+          }}
+        />
       </div>
     );
   }

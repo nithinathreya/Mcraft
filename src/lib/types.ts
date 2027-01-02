@@ -563,6 +563,7 @@ export interface McraftExcalidrawCustomData {
   bioiconAuthor?: string;
   bioiconLicense?: string;
   bioiconPath?: string;
+  jsxgraphSpec?: import("@/components/jsxgraph/jsxgraphSpec").JsxGraphSpec;
 }
 
 export interface BioiconEntry {
@@ -661,12 +662,25 @@ export interface VaultImageDiagramSpec {
   caption?: string | null;
 }
 
+export interface JsxGraphDiagramSpec {
+  kind: "jsxgraph";
+  subject: "math" | "physics" | "statistics" | "chemistry";
+  diagram_version: 1;
+  alt_text: string;
+  caption?: string | null;
+  jsxgraph_spec: import("@/components/jsxgraph/jsxgraphSpec").JsxGraphSpec;
+  question_svg: string;
+  solution_svg?: string | null;
+  interactive_in_quiz?: boolean;
+}
+
 export type QuestionDiagram =
   | ExcalidrawDiagramSpec
   | GeometryDrawingSpec
   | BiologyDiagramSpec
   | RawSvgDiagramSpec
-  | VaultImageDiagramSpec;
+  | VaultImageDiagramSpec
+  | JsxGraphDiagramSpec;
 
 export interface NcertQaImportSummary {
   format_detected: string;

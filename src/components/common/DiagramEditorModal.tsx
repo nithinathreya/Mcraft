@@ -8,6 +8,7 @@ import {
 } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import {
+  Compass,
   Eye,
   EyeOff,
   FileImage,
@@ -23,6 +24,11 @@ import {
 } from "lucide-react";
 import { BioiconsSidebarPanel } from "@/components/common/BioiconsSidebarPanel";
 import { ResponsiveModal } from "@/components/common/ResponsiveModal";
+import {
+  JsxGraphStudioModal,
+  type JsxGraphStudioSaveResult,
+} from "@/components/jsxgraph/JsxGraphStudioModal";
+import { svgTextToDataUrl } from "@/modules/mindmap/bioiconsExcalidraw";
 import { tauriApi } from "@/lib/tauriApi";
 import type {
   ExcalidrawDiagramSpec,
@@ -180,6 +186,11 @@ export const DiagramEditorModal: React.FC<DiagramEditorModalProps> = ({
   const [mindMaps, setMindMaps] = useState<JsonDocument<MindMapPayload>[]>([]);
   const [showUnderlayMenu, setShowUnderlayMenu] = useState(false);
   const [showMindMapMenu, setShowMindMapMenu] = useState(false);
+  const [jsxGraphOpen, setJsxGraphOpen] = useState(false);
+  const [editingJxgTarget, setEditingJxgTarget] = useState<{
+    elementId: string;
+    spec: import("@/components/jsxgraph/jsxgraphSpec").JsxGraphSpec;
+  } | null>(null);
   const hydratedRef = useRef(false);
 
   const initialElements = useMemo(() => {
@@ -574,6 +585,34 @@ export const DiagramEditorModal: React.FC<DiagramEditorModalProps> = ({
               <Microscope className="h-3 w-3 text-[var(--accent-primary)]" /> Bioicons
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                if (excalidrawApi) {
+                  const appState = excalidrawApi.getAppState() as {
+                    selectedElementIds?: Record<string, boolean>;
+                  };
+                  const selIds = appState.selectedElementIds ?? {};
+                  const els = excalidrawApi.getSceneElements() as unknown as Record<string, unknown>[];
+                  const hit = els.find(
+                    (el) => selIds[String(el.id)] && getCustomData(el).jsxgraphSpec
+                  );
+                  const hitSpec = hit ? getCustomData(hit).jsxgraphSpec : undefined;
+                  if (hit && hitSpec) {
+                    setEditingJxgTarget({ elementId: String(hit.id), spec: hitSpec });
+                    setJsxGraphOpen(true);
+                    return;
+                  }
+                }
+                setEditingJxgTarget(null);
+                setJsxGraphOpen(true);
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 font-medium hover:bg-[var(--bg-hover)]"
+              title="Insert or edit selected interactive 2D/3D JSXGraph plot"
+            >
+              <Compass className="h-3 w-3 text-[var(--accent-primary)]" /> JSXGraph Plot
+            </button>
+
             {mindMaps.length > 0 && (
               <div className="relative">
                 <button
@@ -691,6 +730,93 @@ export const DiagramEditorModal: React.FC<DiagramEditorModalProps> = ({
           )}
         </div>
       </div>
+
+      <JsxGraphStudioModal
+        open={jsxGraphOpen}
+        onClose={() => {
+          setJsxGraphOpen(false);
+          setEditingJxgTarget(null);
+        }}
+        initialSpec={editingJxgTarget?.spec ?? null}
+        onSave={(result: JsxGraphStudioSaveResult) => {
+          if (!excalidrawApi) return;
+          const dataURL = svgTextToDataUrl(result.questionSvg);
+          const fileId = `jxg_${Date.now()}`;
+          excalidrawApi.addFiles([
+            {
+              id: fileId as never,
+              mimeType: "image/svg+xml" as never,
+              dataURL: dataURL as never,
+              created: Date.now(),
+            },
+          ]);
+          const current = excalidrawApi.getSceneElements() as unknown as Record<string, unknown>[];
+          if (editingJxgTarget) {
+            const updated = current.map((curEl) =>
+              String(curEl.id) === editingJxgTarget.elementId
+                ? {
+                    ...curEl,
+                    fileId,
+                    status: "saved",
+                    updated: Date.now(),
+                    version: Number(curEl.version ?? 1) + 1,
+                    versionNonce: Math.floor(Math.random() * 100000),
+                    customData: {
+                      ...getCustomData(curEl),
+                      jsxgraphSpec: result.spec,
+                    },
+                  }
+                : curEl
+            );
+            excalidrawApi.updateScene({
+              elements: updated as unknown as Parameters<
+                ExcalidrawAPI["updateScene"]
+              >[0]["elements"],
+            });
+            setEditingJxgTarget(null);
+            setStatusMsg(`Updated JSXGraph plot: ${result.spec.title}`);
+            return;
+          }
+          const el = {
+            id: `el_${fileId}`,
+            type: "image",
+            x: 120,
+            y: 90,
+            width: 360,
+            height: 240,
+            angle: 0,
+            strokeColor: "transparent",
+            backgroundColor: "transparent",
+            fillStyle: "solid",
+            strokeWidth: 1,
+            strokeStyle: "solid",
+            roughness: 0,
+            opacity: 100,
+            groupIds: [],
+            frameId: null,
+            roundness: null,
+            seed: Math.floor(Math.random() * 100000),
+            version: 1,
+            versionNonce: Math.floor(Math.random() * 100000),
+            isDeleted: false,
+            boundElements: null,
+            updated: Date.now(),
+            link: null,
+            locked: false,
+            fileId,
+            index: null,
+            status: "saved",
+            scale: [1, 1],
+            customData: { jsxgraphSpec: result.spec },
+          };
+          excalidrawApi.updateScene({
+            elements: [...current, el] as unknown as Parameters<
+              ExcalidrawAPI["updateScene"]
+            >[0]["elements"],
+          });
+          setStatusMsg(`Inserted JSXGraph plot: ${result.spec.title}`);
+        }}
+      />
     </ResponsiveModal>
   );
 };

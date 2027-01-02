@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   CopyPlus,
   Download,
   Image as ImageIcon,
@@ -31,6 +32,7 @@ import { SurfaceCard } from "@/components/common/SurfaceCard";
 import { SaveStatusBadge, type SaveStatus } from "@/components/common/SaveStatusBadge";
 import { ConfirmDeleteModal } from "@/components/common/ConfirmDeleteModal";
 import { DialCodeBadge } from "@/components/common/DialCodeBadge";
+import { JsxGraphStudioModal } from "@/components/jsxgraph/JsxGraphStudioModal";
 import { isTauriRuntime, tauriApi } from "@/lib/tauriApi";
 import { uploadFileForLan } from "@/lib/lanFileTransfer";
 import { useViewport } from "@/hooks/useViewport";
@@ -104,6 +106,8 @@ export const SlideStudioView: React.FC = () => {
   // Modals & drawers
   const [showNewModal, setShowNewModal] = useState(false);
   const [showGenerator, setShowGenerator] = useState(false);
+  const [showJsxGraphModal, setShowJsxGraphModal] = useState(false);
+  const [editingJsxGraphEl, setEditingJsxGraphEl] = useState<SlideElement | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showReuse, setShowReuse] = useState(false);
@@ -1425,6 +1429,19 @@ export const SlideStudioView: React.FC = () => {
 
                       <button
                         type="button"
+                        onClick={() => {
+                          setEditingJsxGraphEl(null);
+                          setShowJsxGraphModal(true);
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        title="Insert Interactive 2D/3D Graph (JSXGraph)"
+                      >
+                        <Compass className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                        <span>JSXGraph</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => picInputRef.current?.click()}
                         className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                       >
@@ -1685,6 +1702,10 @@ export const SlideStudioView: React.FC = () => {
                   onReorderSlides={handleReorderIrSlides}
                   onUpsertElement={handleUpsertElement}
                   onDeleteElement={handleDeleteElement}
+                  onEditJsxGraph={(el) => {
+                    setEditingJsxGraphEl(el);
+                    setShowJsxGraphModal(true);
+                  }}
                   onSelectionChange={setSelectedElementId}
                   onUpdateSlideMeta={handleUpdateSlideMeta}
                   onCompileMarkdown={handleCompileMarkdown}
@@ -2106,6 +2127,40 @@ export const SlideStudioView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <JsxGraphStudioModal
+        open={showJsxGraphModal}
+        onClose={() => {
+          setShowJsxGraphModal(false);
+          setEditingJsxGraphEl(null);
+        }}
+        initialSpec={editingJsxGraphEl?.jsxgraph_spec ?? null}
+        onSave={(result) => {
+          if (editingJsxGraphEl) {
+            handleUpsertElement({
+              ...editingJsxGraphEl,
+              jsxgraph_spec: result.spec,
+              jsxgraph_fallback_svg: result.questionSvg,
+            });
+            showNotice(`Updated interactive JSXGraph: ${result.spec.title}`);
+            setEditingJsxGraphEl(null);
+            return;
+          }
+          handleUpsertElement({
+            id: `el_jxg_${Date.now().toString(36)}`,
+            kind: "jsxgraph",
+            rect: [140, 120, 680, 380],
+            z_index: (currentSlideNode?.elements.length ?? 0) + 1,
+            bold: false,
+            italic: false,
+            underline: false,
+            align: "center",
+            jsxgraph_spec: result.spec,
+            jsxgraph_fallback_svg: result.questionSvg,
+          });
+          showNotice(`Inserted interactive JSXGraph: ${result.spec.title}`);
+        }}
+      />
 
       <ConfirmDeleteModal
         open={Boolean(deleteTarget)}

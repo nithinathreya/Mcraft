@@ -38,4 +38,17 @@ describe("pdfMathFormat — KaTeX repair for Clean Reading & Text Layout", () =>
     expect(renderPdfMathHtml("Find dy/dx for the curve")).toContain("katex");
     expect(renderPdfMathHtml("sin(θ) + cos(θ)")).toContain("katex");
   });
+
+  it("preserves prose spacing around inline math written without $...$ delimiters", () => {
+    const q = renderPdfMathHtml("What is the vertex of y = x^2 - 2x - 3?");
+    expect(q).toContain("What is the vertex of ");
+    expect(q).toContain("katex");
+    expect(q).toContain("?");
+
+    const hint = renderPdfMathHtml("Vertex is at x = -b/(2a) = 1, y = -4.");
+    expect(hint).toContain("Vertex is at ");
+    expect(hint).toContain(", ");
+    expect(hint).toContain("katex");
+    expect(hint).toContain(".");
+  });
 });

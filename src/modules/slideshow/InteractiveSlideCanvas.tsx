@@ -8,6 +8,7 @@ import {
   BarChart3,
   Bold,
   Check,
+  Compass,
   Copy,
   Italic,
   Pencil,
@@ -32,6 +33,7 @@ interface InteractiveSlideCanvasProps {
   autoAnimatePairs?: AutoAnimatePair[];
   onUpsertElement: (el: SlideElement) => void;
   onDeleteElement: (elementId: string) => void;
+  onEditJsxGraph?: (el: SlideElement) => void;
   onSelectionChange?: (elementId: string | null) => void;
   onUndo?: () => void;
   onRedo?: () => void;
@@ -74,6 +76,7 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
   autoAnimatePairs,
   onUpsertElement,
   onDeleteElement,
+  onEditJsxGraph,
   onSelectionChange,
   onUndo,
   onRedo,
@@ -256,6 +259,10 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
       return;
     }
     if (el.kind === "picture") return;
+    if (el.kind === "jsxgraph") {
+      onEditJsxGraph?.(el);
+      return;
+    }
     setEditingId(el.id);
     setTextDraft(el.text ?? "");
   };
@@ -453,6 +460,16 @@ export const InteractiveSlideCanvas: React.FC<InteractiveSlideCanvasProps> = ({
               title="Edit Chart Data"
             >
               <BarChart3 className="h-3 w-3" /> Chart Data
+            </button>
+          )}
+          {selectedEl.kind === "jsxgraph" && onEditJsxGraph && (
+            <button
+              type="button"
+              onClick={() => onEditJsxGraph(selectedEl)}
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--accent-primary)]/50 bg-[var(--accent-subtle)] px-2 font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-white"
+              title="Edit Interactive JSXGraph"
+            >
+              <Compass className="h-3 w-3" /> Edit Graph
             </button>
           )}
           <label className="inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)]">

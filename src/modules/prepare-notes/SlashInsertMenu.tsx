@@ -1,6 +1,7 @@
 import React from "react";
 import {
   ClipboardPaste,
+  Compass,
   Link2,
   List,
   MessageSquare,
@@ -23,6 +24,7 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
   { id: "bullet", label: "Bullet List", hint: "- Item", icon: List },
   { id: "quote", label: "Blockquote", hint: "> Quote", icon: Quote },
   { id: "latex", label: "LaTeX Equation", hint: "$$ ... $$", icon: Sigma },
+  { id: "jsxgraph", label: "Interactive Graph", hint: "2D/3D JSXGraph", icon: Compass },
   { id: "table", label: "Table Builder", hint: "Insert table", icon: Table2 },
   { id: "comment", label: "Inline Comment", hint: "%% note %%", icon: MessageSquare },
   { id: "paste", label: "Smart Paste", hint: "Clean format", icon: ClipboardPaste },

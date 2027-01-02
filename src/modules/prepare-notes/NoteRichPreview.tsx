@@ -1,6 +1,8 @@
 import React, { useMemo } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { JsxGraphBoard } from "@/components/jsxgraph/JsxGraphBoard";
+import type { JsxGraphSpec } from "@/components/jsxgraph/jsxgraphSpec";
 import type { EditorThemePalette, EditorTypographySettings } from "./noteThemes";
 import { sanitizeHtmlForRender } from "@/utils/sanitizeHtml";
 
@@ -267,13 +269,55 @@ function renderMarkdownWithMath(source: string): { html: string; mathCount: numb
   return { html, mathCount };
 }
 
+function splitMarkdownAndJsxGraph(source: string): Array<
+  | { kind: "markdown"; content: string }
+  | { kind: "jsxgraph"; spec: JsxGraphSpec | null; raw: string }
+> {
+  const parts: Array<
+    | { kind: "markdown"; content: string }
+    | { kind: "jsxgraph"; spec: JsxGraphSpec | null; raw: string }
+  > = [];
+  const re = /```jsxgraph\s*\r?\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(source)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push({ kind: "markdown", content: source.slice(lastIndex, match.index) });
+    }
+    const raw = match[1].trim();
+    let parsed: JsxGraphSpec | null = null;
+    try {
+      const obj = JSON.parse(raw) as JsxGraphSpec;
+      if (obj && Array.isArray(obj.boundingBox) && Array.isArray(obj.elements)) {
+        parsed = obj;
+      }
+    } catch {
+      parsed = null;
+    }
+    parts.push({ kind: "jsxgraph", spec: parsed, raw });
+    lastIndex = re.lastIndex;
+  }
+  if (lastIndex < source.length) {
+    parts.push({ kind: "markdown", content: source.slice(lastIndex) });
+  }
+  return parts;
+}
+
 export const NoteRichPreview: React.FC<NoteRichPreviewProps> = ({
   title,
   markdown,
   theme,
   typography,
 }) => {
-  const { html, mathCount } = useMemo(() => renderMarkdownWithMath(markdown), [markdown]);
+  const segments = useMemo(() => splitMarkdownAndJsxGraph(markdown), [markdown]);
+  const mathCount = useMemo(
+    () =>
+      segments.reduce((acc, seg) => {
+        if (seg.kind !== "markdown") return acc;
+        return acc + renderMarkdownWithMath(seg.content).mathCount;
+      }, 0),
+    [segments]
+  );
 
   return (
     <div
@@ -335,7 +379,36 @@ export const NoteRichPreview: React.FC<NoteRichPreviewProps> = ({
         </div>
 
         {markdown.trim() ? (
-          <div dangerouslySetInnerHTML={{ __html: sanitizeHtmlForRender(html) }} />
+          <div className="space-y-4">
+            {segments.map((seg, idx) => {
+              if (seg.kind === "jsxgraph") {
+                return seg.spec ? (
+                  <JsxGraphBoard
+                    key={`jxg-${idx}`}
+                    spec={seg.spec}
+                    displayMode="interactive"
+                    interactive
+                    showToolbar
+                    height={320}
+                  />
+                ) : (
+                  <div
+                    key={`jxg-err-${idx}`}
+                    className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                  >
+                    Invalid JSXGraph JSON block in note.
+                  </div>
+                );
+              }
+              const { html } = renderMarkdownWithMath(seg.content);
+              return (
+                <div
+                  key={`md-${idx}`}
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtmlForRender(html) }}
+                />
+              );
+            })}
+          </div>
         ) : (
           <p className="text-xs opacity-60">
             Start typing to see a live preview with KaTeX equations (<code>$...$</code> and{" "}

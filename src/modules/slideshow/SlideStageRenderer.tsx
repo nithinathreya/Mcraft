@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
+import { JsxGraphBoard } from "@/components/jsxgraph/JsxGraphBoard";
 import { tauriApi } from "@/lib/tauriApi";
 import { SlideChartSvg } from "./SlideChartSvg";
 import "./slideTransitions.css";
@@ -345,6 +346,46 @@ export const SlideStageRenderer: React.FC<SlideStageRendererProps> = ({
             return (
               <div key={el.id} style={baseStyle} className="absolute overflow-hidden p-1">
                 <SlideChartSvg spec={el.chart_data ?? DEFAULT_SAMPLE_CHART} theme={theme} />
+              </div>
+            );
+          }
+
+          if (el.kind === "jsxgraph" && el.jsxgraph_spec) {
+            const isLive = mode === "present" || mode === "kiosk";
+            if (isLive) {
+              return (
+                <div key={el.id} style={baseStyle} className="absolute overflow-hidden rounded-md shadow-sm">
+                  <JsxGraphBoard
+                    spec={el.jsxgraph_spec}
+                    displayMode="interactive"
+                    interactive
+                    showToolbar
+                    stopPropagation
+                    height="100%"
+                    className="h-full w-full"
+                  />
+                </div>
+              );
+            }
+            return (
+              <div
+                key={el.id}
+                style={baseStyle}
+                className="relative absolute flex items-center justify-center overflow-hidden rounded-md border border-slate-200 bg-white p-1"
+              >
+                <span className="pointer-events-none absolute right-1.5 top-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-emerald-700">
+                  Interactive JSXGraph
+                </span>
+                {el.jsxgraph_fallback_svg ? (
+                  <div
+                    className="flex h-full w-full items-center justify-center [&_svg]:max-h-full [&_svg]:max-w-full"
+                    dangerouslySetInnerHTML={{ __html: el.jsxgraph_fallback_svg }}
+                  />
+                ) : (
+                  <span className="text-xs font-medium text-slate-500">
+                    {el.jsxgraph_spec.title}
+                  </span>
+                )}
               </div>
             );
           }

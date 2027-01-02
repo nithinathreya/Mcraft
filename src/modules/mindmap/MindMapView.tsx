@@ -20,6 +20,7 @@ import {
   Workflow,
   Presentation,
   BookOpen,
+  Compass,
   Microscope,
   Printer,
   ChevronDown,
@@ -34,7 +35,9 @@ import { useAppStore } from "@/store/appStore";
 import {
   hydrateBioiconFilesForElements,
   insertBioiconIntoCanvas,
+  svgTextToDataUrl,
 } from "./bioiconsExcalidraw";
+import { JsxGraphStudioModal } from "@/components/jsxgraph/JsxGraphStudioModal";
 import {
   loadOrSeedCurriculumLibrary,
   MINDMAP_LIBRARY_SETTING_KEY,
@@ -204,6 +207,35 @@ export const MindMapView: React.FC = () => {
     };
   }, [toolsMenuOpen, mapMenuOpen]);
   const [mermaidModalOpen, setMermaidModalOpen] = useState(false);
+  const [jsxGraphModalOpen, setJsxGraphModalOpen] = useState(false);
+  const [editingJxgTarget, setEditingJxgTarget] = useState<{
+    elementId: string;
+    spec: import("@/components/jsxgraph/jsxgraphSpec").JsxGraphSpec;
+  } | null>(null);
+
+  const openJsxGraphStudio = () => {
+    if (canvasApi) {
+      const appState = canvasApi.getAppState() as {
+        selectedElementIds?: Record<string, boolean>;
+      };
+      const selIds = appState.selectedElementIds ?? {};
+      const els = canvasApi.getSceneElements() as unknown as Record<string, unknown>[];
+      const hit = els.find((el) => {
+        if (!selIds[String(el.id)]) return false;
+        const cd = el.customData as { jsxgraphSpec?: unknown } | undefined;
+        return Boolean(cd?.jsxgraphSpec);
+      });
+      const hitSpec = (hit?.customData as { jsxgraphSpec?: import("@/components/jsxgraph/jsxgraphSpec").JsxGraphSpec } | undefined)
+        ?.jsxgraphSpec;
+      if (hit && hitSpec) {
+        setEditingJxgTarget({ elementId: String(hit.id), spec: hitSpec });
+        setJsxGraphModalOpen(true);
+        return;
+      }
+    }
+    setEditingJxgTarget(null);
+    setJsxGraphModalOpen(true);
+  };
 
   // Frame-by-frame classroom presentation mode
   const [presentMode, setPresentMode] = useState(false);
@@ -847,6 +879,16 @@ export const MindMapView: React.FC = () => {
 
             <button
               type="button"
+              onClick={openJsxGraphStudio}
+              className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              title="Insert or edit selected Interactive Math Plot (JSXGraph)"
+            >
+              <Compass className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              <span className="hidden xl:inline">Math Plot</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleStartPresentation}
               className="inline-flex h-8 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-default)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               title="Present Frames"
@@ -930,6 +972,18 @@ export const MindMapView: React.FC = () => {
                 >
                   <Microscope className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
                   Bioicons
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    openJsxGraphStudio();
+                    setToolsMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Compass className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                  Math Plot (JSXGraph)
                 </button>
                 <button
                   type="button"
@@ -1140,6 +1194,100 @@ export const MindMapView: React.FC = () => {
         open={mermaidModalOpen}
         onClose={() => setMermaidModalOpen(false)}
         onInsertMermaid={handleInsertMermaid}
+      />
+
+      <JsxGraphStudioModal
+        open={jsxGraphModalOpen}
+        onClose={() => {
+          setJsxGraphModalOpen(false);
+          setEditingJxgTarget(null);
+        }}
+        initialSpec={editingJxgTarget?.spec ?? null}
+        onSave={(result) => {
+          if (!canvasApi) return;
+          const dataURL = svgTextToDataUrl(result.questionSvg);
+          const fileId = `jxg_${Date.now()}`;
+          canvasApi.addFiles([
+            {
+              id: fileId as never,
+              mimeType: "image/svg+xml" as never,
+              dataURL: dataURL as never,
+              created: Date.now(),
+            },
+          ]);
+          const current = canvasApi.getSceneElements() as unknown as Record<string, unknown>[];
+          if (editingJxgTarget) {
+            const updated = current.map((curEl) => {
+              if (String(curEl.id) !== editingJxgTarget.elementId) return curEl;
+              const prevCd = (curEl.customData as Record<string, unknown> | undefined) ?? {};
+              return {
+                ...curEl,
+                fileId,
+                status: "saved",
+                updated: Date.now(),
+                version: Number(curEl.version ?? 1) + 1,
+                versionNonce: Math.floor(Math.random() * 100000),
+                customData: { ...prevCd, jsxgraphSpec: result.spec },
+              };
+            });
+            canvasApi.updateScene({
+              elements: updated as unknown as Parameters<
+                ExcalidrawAPI["updateScene"]
+              >[0]["elements"],
+            });
+            setEditingJxgTarget(null);
+            void persistCurrentMap();
+            return;
+          }
+          const appState = canvasApi.getAppState() as {
+            zoom?: { value?: number };
+            scrollX?: number;
+            scrollY?: number;
+            width?: number;
+            height?: number;
+          };
+          const zoom = appState.zoom?.value || 1;
+          const cx = -(appState.scrollX ?? 0) + (appState.width || 800) / (2 * zoom);
+          const cy = -(appState.scrollY ?? 0) + (appState.height || 600) / (2 * zoom);
+          const imgEl = {
+            id: `el_${fileId}`,
+            type: "image",
+            x: Math.round(cx - 210),
+            y: Math.round(cy - 140),
+            width: 420,
+            height: 280,
+            angle: 0,
+            strokeColor: "transparent",
+            backgroundColor: "transparent",
+            fillStyle: "solid",
+            strokeWidth: 1,
+            strokeStyle: "solid",
+            roughness: 0,
+            opacity: 100,
+            groupIds: [],
+            frameId: null,
+            roundness: null,
+            seed: Math.floor(Math.random() * 100000),
+            version: 1,
+            versionNonce: Math.floor(Math.random() * 100000),
+            isDeleted: false,
+            boundElements: null,
+            updated: Date.now(),
+            link: null,
+            locked: false,
+            fileId,
+            index: null,
+            status: "saved",
+            scale: [1, 1],
+            customData: { jsxgraphSpec: result.spec },
+          };
+          canvasApi.updateScene({
+            elements: [...current, imgEl] as unknown as Parameters<
+              ExcalidrawAPI["updateScene"]
+            >[0]["elements"],
+          });
+          void persistCurrentMap();
+        }}
       />
 
       <ConfirmDeleteModal
